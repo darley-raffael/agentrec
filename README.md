@@ -5,9 +5,32 @@ Armazenamento em **recfile** (compatível com o GNU recutils) e ferramentas — 
 configuração. O agente nunca edita o arquivo: ele usa operações validadas contra o esquema, e
 humanos continuam podendo editar o arquivo à mão e versioná-lo no git.
 
-```sh
-go install github.com/darley-raffael/agentrec/cmd/agentrec@latest   # ou baixe o binário em Releases
+## Instalar e atualizar
 
+O mesmo comando instala e, rodado de novo, atualiza para a versão mais recente. O script baixa
+o binário da última release, confere o checksum e mostra a versão instalada.
+
+Linux e macOS (instala em `~/.local/bin`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/darley-raffael/agentrec/main/install.sh | sh
+```
+
+Windows, no PowerShell (instala em `%LOCALAPPDATA%\Programs\agentrec` e põe a pasta no PATH do
+usuário):
+
+```powershell
+irm https://raw.githubusercontent.com/darley-raffael/agentrec/main/install.ps1 | iex
+```
+
+Variáveis opcionais: `AGENTREC_VERSION=0.1.0` fixa uma versão, `AGENTREC_INSTALL_DIR` muda a
+pasta e, no Windows, `AGENTREC_NO_MODIFY_PATH=1` não mexe no PATH. Também dá para instalar com
+`go install github.com/darley-raffael/agentrec/cmd/agentrec@latest`. No Windows, feche o cliente
+MCP que estiver rodando `agentrec mcp` antes de atualizar.
+
+## Uso
+
+```sh
 agentrec describe memoria.rec
 agentrec count memoria.rec -w 'Confidence = high'
 agentrec insert memoria.rec -t Fact -s Id=f1 -s 'Text=Usuário prefere pt-br' --actor agent:eu

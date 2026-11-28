@@ -68,5 +68,9 @@ Para publicar uma versão:
 3. O workflow `.github/workflows/release.yml` roda os testes e publica a release no GitHub com
    os binários e o `checksums.txt`.
 
+Os scripts `install.sh` e `install.ps1`, na raiz, baixam a release mais recente (ou
+`AGENTREC_VERSION`) a partir dos nomes que o goreleaser gera (`agentrec_<versão>_<os>_<arch>`) e
+conferem o `checksums.txt`. Se o `name_template` dos arquivos mudar, os scripts mudam junto.
+
 `agentrec version` mostra a versão gravada pelo goreleaser ou, num `go install ...@v0.2.0`, a
 versão do módulo; um build local mostra `dev`.

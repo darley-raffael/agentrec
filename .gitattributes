@@ -1,3 +1,5 @@
 # fixtures and golden files are compared byte for byte
 testdata/** -text
 *.rec -text
+# install script must keep LF line endings (piped into sh)
+*.sh text eol=lf

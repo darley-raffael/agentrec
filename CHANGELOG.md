@@ -6,6 +6,11 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+### Adicionado
+
+- Scripts de instalação e atualização: `curl -fsSL .../install.sh | sh` (Linux e macOS) e
+  `irm .../install.ps1 | iex` (Windows), com checksum conferido.
+
 ## [0.2.0] - 2026-11-28
 
 ### Adicionado
