@@ -1,0 +1,9 @@
+%rec: Note
+
+Id: 1
+Text: uma linha que continua \
+na linha seguinte
+Tags: a
+Tags: b
+Empty:
+Spaces:    valor com espaços antes

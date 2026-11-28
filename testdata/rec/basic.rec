@@ -1,0 +1,27 @@
+# Arquivo de exemplo com vários tipos
+%rec: Book
+%key: Id
+%type: Year int
+%doc: Livros da biblioteca
+
+Id: 1
+Title: GNU Emacs Manual
+# comentário dentro do registro
+Author: Richard M. Stallman
+Year: 1985
+
+Id: 2
+Title: Dune
+Author: Frank Herbert
+Year: 1965
+Notes: Primeira linha
++ segunda linha
++
++   terceira com recuo
+
+
+%rec: Loan
+%type: Book rec Book
+
+Book: 1
+Who: ana
