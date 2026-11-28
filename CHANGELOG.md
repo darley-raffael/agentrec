@@ -10,9 +10,14 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 - Scripts de instalação e atualização: `curl -fsSL .../install.sh | sh` (Linux e macOS) e
   `irm .../install.ps1 | iex` (Windows), com checksum conferido.
+- `query --nearest Campo=valor [--per A,B]` (MCP: `nearest`, `per`): o registro mais próximo de
+  um valor (número ou data), por grupo.
 
 ### Alterado
 
+- Numa lista gravada numa linha, um valor com o separador vira vários itens
+  (`-s Testes=C1,C2`), em vez de ser recusado.
+- No `recview`, o `;` só é escapado em colunas de lista; em texto comum sai como está.
 - O arquivo de trava passou a ser oculto: `.memoria.rec.lock` em vez de `memoria.rec.lock` (no
   Windows, também com o atributo de oculto). Os `memoria.rec.lock` antigos podem ser apagados
   depois de atualizar; enquanto houver um agentrec 0.2.0 ou anterior gravando no mesmo arquivo,

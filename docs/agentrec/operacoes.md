@@ -45,6 +45,20 @@ As condições combinam com E.
 Um valor fora de um `enum` é recusado já no filtro, com a lista de valores permitidos; em
 `in`/`nin`, cada valor é conferido.
 
+## Mais próximo de um valor
+
+```sh
+agentrec query leituras.rec --nearest Idade=24 --per Video
+```
+
+Dos registros que satisfazem as condições, fica só o de `Idade` mais próxima de 24, um por
+combinação de valores dos campos de `--per` (sem `--per`, um registro só). Funciona com campos
+numéricos e de data. Registros sem o campo ficam de fora; no empate, fica o primeiro do arquivo.
+Ordenação, `--fields`, `--limit` e `--expand` valem depois da escolha; sem `--sort`, o resultado
+fica na ordem do arquivo. Registros sem o campo de `--per` formam o grupo de valor vazio (como no
+`aggregate`). Declare `%type` no campo alvo: sem ele, um único valor que não é número faz o campo
+ser inferido como texto, e o `--nearest` é recusado. No MCP: `nearest` e `per`.
+
 ## Agregações
 
 ```sh
@@ -78,7 +92,8 @@ f2|Value with \| a bar|
 - Cabeçalho: `Tipo[mostrados/total]{campos}`, ou `Tipo[total]{...}` quando tudo foi mostrado.
 - Uma linha por registro. `|` separa campos e `;` separa valores de uma lista; célula vazia
   significa campo ausente ou vazio.
-- Escapes: `\\`, `\|`, `\;` e `\n`.
+- Escapes: `\\`, `\|` e `\n`; `\;` só em colunas de lista, onde o `;` separa itens. O `;` separa
+  itens de qualquer lista, mesmo de uma lista gravada numa linha com outro separador.
 
 `--format rec` e `--format json` também estão disponíveis e diferenciam campo vazio de campo
 ausente.

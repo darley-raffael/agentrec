@@ -74,6 +74,8 @@ type Request struct {
 	Set               map[string]any
 	Append            map[string]any
 	Expand            []string // query: reference fields whose records are included
+	Nearest           string   // query: "Field=value", keep the closest record (per group)
+	Per               []string // query: group fields for Nearest
 	GroupBy           []string // aggregate
 	Metrics           []string // aggregate: "count", "sum:F", "avg:F", "min:F", "max:F"
 }
@@ -171,6 +173,9 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 		if !t.sc.Known(f) {
 			return "", userErr("unknown field %q in fields; fields: %s", f, strings.Join(t.sc.FieldNames(), ", "))
 		}
+	}
+	if recs, err = t.nearest(recs, req); err != nil {
+		return "", err
 	}
 	keys := query.ParseSort(req.Sort)
 	if len(keys) == 0 {
@@ -488,7 +493,7 @@ func insert(d *rec.Document, req Request, env Env) (string, error) {
 		}
 		vals, err := values(k, fields[k])
 		if err == nil {
-			vals = t.dropBlank(k, vals)
+			vals = t.splitItems(k, vals)
 			_, err = t.encode(k, vals) // separator first: clearer than a type error
 		}
 		if err == nil {
@@ -589,17 +594,17 @@ func (t *target) encode(field string, items []string) ([]string, error) {
 	return []string{line}, nil
 }
 
-// dropBlank removes empty items of a one-line list (they would read back as
-// nothing); nil stays nil.
-func (t *target) dropBlank(field string, items []string) []string {
-	if t.sc.Lists[field] == "" || items == nil {
+// splitItems prepares the items of a one-line list: a value with the
+// declared separator becomes several items (ajustes-do-piloto RN-1), and
+// empty items are dropped (they would read back as nothing); nil stays nil.
+func (t *target) splitItems(field string, items []string) []string {
+	sep := t.sc.Lists[field]
+	if sep == "" || items == nil {
 		return items
 	}
 	out := make([]string, 0, len(items))
 	for _, it := range items {
-		if strings.TrimSpace(it) != "" {
-			out = append(out, it)
-		}
+		out = append(out, schema.SplitList(it, sep)...)
 	}
 	return out
 }
@@ -619,7 +624,7 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 		}
 		vals, err := values(k, set[k])
 		if err == nil {
-			vals = t.dropBlank(k, vals)
+			vals = t.splitItems(k, vals)
 			_, err = t.encode(k, vals) // separator first: clearer than a type error
 		}
 		if err == nil {
@@ -639,7 +644,7 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 		}
 		vals, err := values(k, app[k])
 		if err == nil {
-			vals = t.dropBlank(k, vals)
+			vals = t.splitItems(k, vals)
 			_, err = t.encode(k, vals) // separator first: clearer than a type error
 		}
 		if err == nil {

@@ -119,6 +119,28 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("%v: code %d (want %d)\nstdout: %s\nstderr: %s\nwant: %q", s.args, r.code, s.code, r.out, r.err, s.out)
 		}
 	}
+	// ajustes-do-piloto: split by the separator and --nearest/--per through the CLI
+	fp := filepath.Join(t.TempDir(), "p.rec")
+	_ = os.WriteFile(fp, []byte("%rec: L\n%key: Id\n%type: Idade int\n%agentrec_list: Testes ,\n\nId: 1\nV: a\nIdade: 3\n\nId: 2\nV: a\nIdade: 23\n"), 0o644)
+	if r := run(t, actor, "upsert", fp, "-s", "Id=1", "-s", "Testes=C1,C2"); r.code != 0 {
+		t.Fatal(r)
+	}
+	if data, _ := os.ReadFile(fp); !strings.Contains(string(data), "Testes: C1, C2\n") {
+		t.Fatalf("split:\n%s", data)
+	}
+	if r := run(t, nil, "query", fp, "--nearest", "Idade=24", "--per", "V", "-f", "Id"); r.code != 0 || r.out != "L[1]{Id}\n2\n" {
+		t.Fatalf("nearest: %+v", r)
+	}
+	if r := run(t, actor, "update", fp, "-w", "Id = 1", "--append", "Testes=C3,,C4,"); r.code != 0 {
+		t.Fatal(r)
+	}
+	if data, _ := os.ReadFile(fp); !strings.Contains(string(data), "Testes: C1, C2, C3, C4\n") {
+		t.Fatalf("append split:\n%s", data)
+	}
+	if r := run(t, nil, "query", fp, "--per", "V"); r.code != 1 || !strings.Contains(r.err, "per needs nearest") {
+		t.Fatalf("per without nearest: %+v", r)
+	}
+
 	// listas-e-objetos: empty list vs removed field through the CLI
 	fl := filepath.Join(t.TempDir(), "l.rec")
 	_ = os.WriteFile(fl, []byte("%rec: N\n%key: Id\n%agentrec_list: Tags ,\n\nId: 1\nTags: a, b\n"), 0o644)

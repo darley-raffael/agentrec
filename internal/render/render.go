@@ -67,6 +67,13 @@ func (t Table) values(r *rec.Block, field string) []string {
 	return r.GetAll(field)
 }
 
+// escapeText escapes a value of a column that is not a list: like EscapeCell,
+// but ';' stays as is (ajustes-do-piloto RN-3).
+func escapeText(v string) string {
+	r := strings.NewReplacer(`\`, `\\`, "|", `\|`, "\n", `\n`)
+	return r.Replace(v)
+}
+
 // EscapeCell escapes a value for recview: \\ \| \; \n.
 func EscapeCell(v string) string {
 	r := strings.NewReplacer(`\`, `\\`, "|", `\|`, ";", `\;`, "\n", `\n`)
@@ -86,11 +93,16 @@ func Recview(t Table) string {
 				sb.WriteByte('|')
 			}
 			vals := t.values(r, c)
+			list := t.IsList == nil || t.IsList(c) // ';' only needs escaping where it separates items
 			for j, v := range vals {
 				if j > 0 {
 					sb.WriteByte(';')
 				}
-				sb.WriteString(EscapeCell(v))
+				if list {
+					sb.WriteString(EscapeCell(v))
+				} else {
+					sb.WriteString(escapeText(v))
+				}
 			}
 		}
 		sb.WriteByte('\n')
@@ -102,13 +114,25 @@ func Recview(t Table) string {
 }
 
 // DecodeRecview parses recview text back into rows of cells (each cell a list
-// of values). It is the inverse of Recview.
+// of values), treating every column as a list. It is the inverse of Recview
+// for tables without IsList; DecodeRecviewWith handles the others.
 func DecodeRecview(s string) (header string, rows [][][]string, err error) {
+	return DecodeRecviewWith(s, nil)
+}
+
+// DecodeRecviewWith is DecodeRecview where isList tells which columns are
+// lists; in the other columns ';' is plain text.
+func DecodeRecviewWith(s string, isList func(col string) bool) (header string, rows [][][]string, err error) {
 	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 	if len(lines) == 0 {
 		return "", nil, fmt.Errorf("empty recview")
 	}
 	header = lines[0]
+	var cols []string
+	if i, j := strings.Index(header, "{"), strings.LastIndex(header, "}"); i >= 0 && j > i {
+		cols = strings.Split(header[i+1:j], "|")
+	}
+	listCol := func(n int) bool { return isList == nil || n >= len(cols) || isList(cols[n]) }
 	for _, line := range lines[1:] {
 		var row [][]string
 		var cell []string
@@ -123,7 +147,7 @@ func DecodeRecview(s string) (header string, rows [][][]string, err error) {
 				} else {
 					cur.WriteByte(line[i])
 				}
-			case c == ';':
+			case c == ';' && listCol(len(row)):
 				cell = append(cell, cur.String())
 				cur.Reset()
 			case c == '|':

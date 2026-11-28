@@ -149,6 +149,17 @@ func formatNumber(f float64, decimals int) string {
 	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
+// groupNorm is the grouping identity of a value: numbers group by value (01
+// and 1 are the same group), other values by text.
+func (t *target) groupNorm(field, v string) string {
+	if t.sc.Kind(field) == "number" {
+		if f, ok := number(v); ok {
+			return formatNumber(f, -1)
+		}
+	}
+	return v
+}
+
 // compute returns the value of a metric over a group (RN-3, RN-6).
 func (t *target) compute(m metric, recs []*rec.Block) string {
 	if m.fn == "count" {
@@ -282,15 +293,7 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 		}
 	}
 	var rows [][]string
-	// numbers group by value: 01 and 1 are the same group
-	groups := groupsOf(recs, req.GroupBy, t.sc.Values, func(field, v string) string {
-		if t.sc.Kind(field) == "number" {
-			if f, ok := number(v); ok {
-				return formatNumber(f, -1)
-			}
-		}
-		return v
-	})
+	groups := groupsOf(recs, req.GroupBy, t.sc.Values, t.groupNorm)
 	if len(req.GroupBy) == 0 && len(groups) == 0 {
 		groups = []*group{{}}
 	}

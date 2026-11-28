@@ -40,7 +40,8 @@ On list fields (repeated fields) '=', 'in' and 'has' match a whole item; '~' on 
 
 const writeHelp = `Writes need an actor: --actor, or the AGENTREC_ACTOR environment variable.
 Writes wait up to 5s for the file lock (AGENTREC_LOCK_TIMEOUT, e.g. 30s, changes it).
-In values, \n becomes a line break; repeat a field (-s Tags=a -s Tags=b) for lists.`
+In values, \n becomes a line break; repeat a field (-s Tags=a -s Tags=b) for lists.
+For a list stored on one line (%agentrec_list: Tags ,), -s Tags=a,b also gives two items.`
 
 const rootLong = `agentrec stores structured data for AI agents in recfiles (GNU recutils
 compatible) and exposes it through this CLI and an MCP server.
@@ -71,10 +72,10 @@ func fileArg(cmd *cobra.Command, args []string) error {
 }
 
 type opts struct {
-	typ, fields, sortBy, format, actor, jsonRec, groupBy, expand string
-	limit                                                        int
-	inclExp, inclSup, upsert                                     bool
-	where, setRec, setF, appendF, unset, metrics                 []string
+	typ, fields, sortBy, format, actor, jsonRec, groupBy, expand, nearest, per string
+	limit                                                                      int
+	inclExp, inclSup, upsert                                                   bool
+	where, setRec, setF, appendF, unset, metrics                               []string
 }
 
 func addTypeFlag(c *cobra.Command, o *opts) {
@@ -105,6 +106,8 @@ func (o *opts) request() (ops.Request, error) {
 	req.Fields = splitFields(o.fields)
 	req.GroupBy = splitFields(o.groupBy)
 	req.Expand = splitFields(o.expand)
+	req.Nearest = strings.TrimSpace(o.nearest)
+	req.Per = splitFields(o.per)
 	req.Metrics = o.metrics
 	var err error
 	if req.Set, err = assignments(o.setF); err != nil {
@@ -225,6 +228,8 @@ func newRoot() *cobra.Command {
 	query.Flags().IntVar(&o.limit, "limit", 0, fmt.Sprintf("maximum records (default %d)", ops.DefaultLimit))
 	query.Flags().StringVar(&o.format, "format", "", "recview (default), rec or json")
 	query.Flags().StringVar(&o.expand, "expand", "", "comma-separated reference fields whose records are included")
+	query.Flags().StringVar(&o.nearest, "nearest", "", "FIELD=VALUE: keep only the record closest to VALUE (number or date)")
+	query.Flags().StringVar(&o.per, "per", "", "comma-separated fields: with --nearest, one record per group")
 
 	count := readCmd("count FILE", "Count records matching conditions", condHelp, &o, ops.Count)
 	addTypeFlag(count, &o)

@@ -40,6 +40,8 @@ type queryIn struct {
 	Include []string     `json:"include,omitempty"`
 	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
 	Expand  []string     `json:"expand,omitempty" jsonschema:"reference fields whose records are included (json: objects in place)"`
+	Nearest string       `json:"nearest,omitempty" jsonschema:"keep only the record whose field is closest to a value, written FIELD=VALUE, e.g. Idade=24 (number or date field)"`
+	Per     []string     `json:"per,omitempty" jsonschema:"with nearest: one record per combination of these fields"`
 }
 
 type aggregateIn struct {
@@ -219,7 +221,7 @@ func NewServer(files []string, version string) *sdk.Server {
 		func(ctx context.Context, req *sdk.CallToolRequest, in queryIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, Fields: in.Fields, Sort: in.Sort, Limit: in.Limit,
-				IncludeExpired: exp, IncludeSuperseded: sup, Format: in.Format, Expand: in.Expand}
+				IncludeExpired: exp, IncludeSuperseded: sup, Format: in.Format, Expand: in.Expand, Nearest: in.Nearest, Per: in.Per}
 			return result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Query(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "count", InputSchema: inputSchema[countIn](single), Description: "Count records matching where. Use it for every 'how many' question."},

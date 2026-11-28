@@ -45,3 +45,16 @@ func TestProjectionAndFormats(t *testing.T) {
 }
 
 func fl(n, v string) rec.Field { return rec.Field{Name: n, Value: v} }
+
+func TestRecviewSemicolonOnlyEscapedInLists(t *testing.T) { // ajustes-do-piloto RN-3, CA-3
+	recs := []*rec.Block{rec.NewRecord([]rec.Field{fl("Obs", "ruim; mas ok"), fl("Tag", "a;b"), fl("Tag", "c")})}
+	isList := func(f string) bool { return f == "Tag" }
+	out := Recview(Table{Type: "N", Total: 1, Records: recs, IsList: isList})
+	if out != "N[1]{Obs|Tag}\nruim; mas ok|a\\;b;c\n" {
+		t.Fatalf("got %q", out)
+	}
+	_, rows, err := DecodeRecviewWith(out, isList)
+	if err != nil || !reflect.DeepEqual(rows, [][][]string{{{"ruim; mas ok"}, {"a;b", "c"}}}) {
+		t.Fatalf("decoded %q %v", rows, err)
+	}
+}

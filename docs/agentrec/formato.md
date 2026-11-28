@@ -93,7 +93,8 @@ Tags: infra, dados, decisão
 - `%agentrec_list: Tags ,` (com separador): a lista é gravada numa linha só. Filtros, tipos e
   `enum` (por item), `append`, `aggregate` e `expand` veem os itens. `Tags:` vazio é uma lista
   vazia (`[]` no JSON, casa com `present`), diferente de campo ausente.
-- Um item que contém o separador é recusado. Linhas repetidas à mão são lidas juntas e viram uma
+- Um valor com o separador vira vários itens: `-s Tags=infra,dados` equivale a repetir o `-s`
+  (no MCP, `"Tags": "infra,dados"` também). Linhas repetidas à mão são lidas juntas e viram uma
   linha só na próxima escrita do campo; registros não alterados não são reformatados.
 - Para o GNU recutils, a lista numa linha é um texto comum. Por isso o tipo dos itens não vai em
   `%type` (o GNU conferiria a linha inteira e recusaria o arquivo), e sim em

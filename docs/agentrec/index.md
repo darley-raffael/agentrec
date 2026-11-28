@@ -44,5 +44,7 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
   [`specs/arquivadas/2026-11-consultas-e-referencias`](specs/arquivadas/2026-11-consultas-e-referencias/consultas-e-referencias.spec.md).
 - Listas declaradas e objetos no JSON:
   [`specs/arquivadas/2026-11-listas-e-objetos`](specs/arquivadas/2026-11-listas-e-objetos/listas-e-objetos.spec.md).
+- Ajustes do piloto (itens pelo separador, recview, `--nearest`):
+  [`specs/arquivadas/2026-11-ajustes-do-piloto`](specs/arquivadas/2026-11-ajustes-do-piloto/ajustes-do-piloto.spec.md).
   Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
   serem fechadas.

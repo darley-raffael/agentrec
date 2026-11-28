@@ -99,9 +99,13 @@ func TestOneLineListWrite(t *testing.T) { // RN-2 to RN-5
 	}
 	// CA-5: an item with the separator is refused; enum per item on write
 	before := string(d.Bytes())
-	_, err := Insert(d, Request{Record: map[string]any{"Id": "6", "Tags": []any{"a,b"}}}, env())
-	mustErr(t, err, `item "a,b" contains the list separator ","`)
-	_, err = Update(d, Request{Where: []query.Cond{w("Id", "eq", "4")}, Append: map[string]any{"Tags": "x"}}, env())
+	// ajustes-do-piloto RN-1: a value with the separator becomes several items
+	mustOK(Insert(d, Request{Record: map[string]any{"Id": "6", "Tags": []any{"a,b"}}}, env()))
+	if !strings.Contains(string(d.Bytes()), "Id: 6\nTags: a, b\n") {
+		t.Fatalf("split on insert:\n%s", d.Bytes())
+	}
+	before = string(d.Bytes())
+	_, err := Update(d, Request{Where: []query.Cond{w("Id", "eq", "4")}, Append: map[string]any{"Tags": "x"}}, env())
 	mustErr(t, err, `"x" is not allowed`)
 	if string(d.Bytes()) != before {
 		t.Fatal("refused writes must not change the file")
@@ -171,5 +175,28 @@ func TestOneLineListReviewFixes(t *testing.T) {
 	d = doc(t, "%rec: N\n%agentrec_list: V ,\n%agentrec_type: V int\n\nV: 1, 2\n\nV: 5\n")
 	if out, _ := Aggregate(d, Request{Metrics: []string{"sum:V", "max:V"}}, env()); out != "N[1]{sum(V)|max(V)}\n8|5\n" {
 		t.Fatalf("aggregate items: %q", out)
+	}
+}
+
+func TestSplitItems(t *testing.T) { // ajustes-do-piloto RN-1, RN-2, CA-1, CA-2
+	d := doc(t, "%rec: A\n%key: Id\n%agentrec_list: Testes ,\n\nId: a1\nTestes: C7\n\n%rec: B\n%key: Id\n\nId: b1\nTags: x\nTags: y\n")
+	mustOK := func(_ string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustOK(Upsert(d, Request{Type: "A", Record: map[string]any{"Id": "a1", "Testes": "C1,C2"}}, env()))
+	if !strings.Contains(string(d.Bytes()), "Id: a1\nTestes: C1, C2\n") {
+		t.Fatalf("upsert split:\n%s", d.Bytes())
+	}
+	mustOK(Update(d, Request{Type: "A", Where: []query.Cond{w("Id", "eq", "a1")}, Append: map[string]any{"Testes": []any{"C3, C4"}}}, env()))
+	if !strings.Contains(string(d.Bytes()), "Testes: C1, C2, C3, C4\n") {
+		t.Fatalf("append split:\n%s", d.Bytes())
+	}
+	// a repeated-style list keeps the value as one item
+	mustOK(Update(d, Request{Type: "B", Where: []query.Cond{w("Id", "eq", "b1")}, Append: map[string]any{"Tags": "a,b"}}, env()))
+	if !strings.Contains(string(d.Bytes()), "Tags: y\nTags: a,b\n") {
+		t.Fatalf("repeated style:\n%s", d.Bytes())
 	}
 }

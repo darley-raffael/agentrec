@@ -193,6 +193,32 @@ func TestExpandAndRefs(t *testing.T) { // consultas-e-referencias CA-10, CA-11 v
 	}
 }
 
+func TestNearestMCP(t *testing.T) { // ajustes-do-piloto RN-5, RN-6
+	f := filepath.Join(t.TempDir(), "l.rec")
+	_ = os.WriteFile(f, []byte("%rec: L\n%type: Idade int\n\nV: a\nIdade: 3\n\nV: a\nIdade: 23\n\nV: b\nIdade: 30\n"), 0o644)
+	cs := connect(t, f)
+	if out, isErr := call(t, cs, "query", map[string]any{"nearest": "Idade=24", "per": []any{"V"}}); isErr || out != "L[2]{V|Idade}\na|23\nb|30\n" {
+		t.Fatalf("nearest: %q", out)
+	}
+	// ajustes-do-piloto CA-1 through MCP: a string or an array item with the separator
+	g := filepath.Join(t.TempDir(), "g.rec")
+	_ = os.WriteFile(g, []byte("%rec: A\n%key: Id\n%agentrec_list: T ,\n\nId: 1\nT: x\n"), 0o644)
+	cs2 := connect(t, g)
+	for _, v := range []any{"C1,C2", []any{"C1,C2"}} {
+		if out, isErr := call(t, cs2, "upsert", map[string]any{"record": map[string]any{"Id": "1", "T": v}}); isErr {
+			t.Fatal(out)
+		}
+		if data, _ := os.ReadFile(g); !strings.Contains(string(data), "T: C1, C2\n") {
+			t.Fatalf("%v:\n%s", v, data)
+		}
+	}
+	// CA-3 through query: ';' escaped only in list columns
+	_ = os.WriteFile(g, []byte("%rec: A\n%key: Id\n%agentrec_list: T ,\n\nId: 1\nT: a;b, c\nObs: ruim; ok\n"), 0o644)
+	if out, _ := call(t, cs2, "query", map[string]any{"fields": []any{"T", "Obs"}}); out != "A[1]{T|Obs}\na\\;b;c|ruim; ok\n" {
+		t.Fatalf("recview escaping: %q", out)
+	}
+}
+
 func TestSeveralFiles(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a.rec"), filepath.Join(dir, "b.rec")
