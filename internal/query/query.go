@@ -16,12 +16,12 @@ import (
 )
 
 // Ops lists the supported condition operators.
-var Ops = []string{"eq", "ne", "contains", "word", "missing", "present", "gt", "lt"}
+var Ops = []string{"eq", "ne", "in", "nin", "contains", "word", "missing", "present", "gt", "gte", "lt", "lte"}
 
 // Cond is one filter condition. Conditions are combined with AND.
 type Cond struct {
 	Field string `json:"field"`
-	Op    string `json:"op" jsonschema:"on lists eq/ne mean has/has not; contains = substring; word = whole word"`
+	Op    string `json:"op" jsonschema:"on lists eq/ne mean has/has not; in/nin take an array (equals any / none); contains = substring; word = whole word"`
 	Value any    `json:"value,omitempty"`
 }
 
@@ -30,11 +30,13 @@ var cliOps = map[string]string{
 	"=": "eq", "==": "eq", "eq": "eq", "!=": "ne", "ne": "ne",
 	"~": "contains", "contains": "contains", "has": "contains",
 	"word": "word", ">": "gt", "gt": "gt", "<": "lt", "lt": "lt",
+	">=": "gte", "gte": "gte", "<=": "lte", "lte": "lte", "in": "in", "nin": "nin",
 	"missing": "missing", "present": "present",
 }
 
 // ParseCLI parses "FIELD OP [VALUE]", e.g. "Status = pending", "Port > 1000",
-// "Tags has infra", "Text ~ redis", "Due missing".
+// "Tags has infra", "Text ~ redis", "Due missing", "Area in visual,camera".
+// Only in/nin split the value on commas (`\,` is a literal comma).
 func ParseCLI(s string) (Cond, error) {
 	s = strings.TrimSpace(s)
 	sp := strings.IndexAny(s, " \t")
@@ -45,7 +47,7 @@ func ParseCLI(s string) (Cond, error) {
 	opTok, value, _ := strings.Cut(rest, " ")
 	op, ok := cliOps[opTok]
 	if !ok {
-		return Cond{}, fmt.Errorf("condition %q: unknown operator %q; use =, !=, ~ (contains), has, word, >, <, missing, present", s, opTok)
+		return Cond{}, fmt.Errorf("condition %q: unknown operator %q; use =, !=, in, nin, ~ (contains), has, word, >, >=, <, <=, missing, present", s, opTok)
 	}
 	value = strings.TrimSpace(value)
 	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
@@ -57,8 +59,45 @@ func ParseCLI(s string) (Cond, error) {
 			return Cond{}, fmt.Errorf("condition %q: operator %s needs a value", s, opTok)
 		}
 		c.Value = value
+		if op == "in" || op == "nin" {
+			list := splitList(value)
+			if len(list) == 0 {
+				return Cond{}, fmt.Errorf("condition %q: operator %s needs at least one value, e.g. 'Area %s a,b'", s, opTok, opTok)
+			}
+			c.Value = list
+		}
 	}
 	return c, nil
+}
+
+// splitList splits `a, b,c\,d` on unescaped commas, trimming spaces and
+// dropping empty items.
+func splitList(s string) []any {
+	var out []any
+	var cur strings.Builder
+	flush := func() {
+		v := strings.TrimSpace(cur.String())
+		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+			v = v[1 : len(v)-1]
+		}
+		if v != "" {
+			out = append(out, v)
+		}
+		cur.Reset()
+	}
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\\' && i+1 < len(s) && s[i+1] == ',':
+			cur.WriteByte(',')
+			i++
+		case s[i] == ',':
+			flush()
+		default:
+			cur.WriteByte(s[i])
+		}
+	}
+	flush()
+	return out
 }
 
 // ValueString converts a JSON-ish value to its recfile string form.
@@ -88,8 +127,9 @@ func ValueString(v any) string {
 
 type compiled struct {
 	field, op, value string
-	kind             string // number, date, bool, text
-	list             bool   // field is repeated (a list) in the data
+	values           []string // in, nin
+	kind             string   // number, date, bool, text
+	list             bool     // field is repeated (a list) in the data
 	num              float64
 	date             time.Time
 	word             *regexp.Regexp
@@ -120,16 +160,26 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 		if c.Value == nil {
 			return nil, fmt.Errorf("operator %s on %s needs a value", c.Op, c.Field)
 		}
-		cc.value = ValueString(c.Value)
-		if t := s.Types[c.Field]; t != nil && t.Kind == "enum" && (c.Op == "eq" || c.Op == "ne") {
-			if !slices.Contains(t.Enum, cc.value) {
-				return nil, fmt.Errorf("value %q is not allowed for %s; allowed: %s", cc.value, c.Field, strings.Join(t.Enum, ", "))
+		if c.Op == "in" || c.Op == "nin" {
+			vals, err := listValues(c)
+			if err != nil {
+				return nil, err
+			}
+			cc.values = vals
+		} else {
+			cc.value = ValueString(c.Value)
+		}
+		if t := s.Types[c.Field]; t != nil && t.Kind == "enum" && slices.Contains([]string{"eq", "ne", "in", "nin"}, c.Op) {
+			for _, v := range append([]string{cc.value}, cc.values...) {
+				if v != "" && !slices.Contains(t.Enum, v) {
+					return nil, fmt.Errorf("value %q is not allowed for %s; allowed: %s", v, c.Field, strings.Join(t.Enum, ", "))
+				}
 			}
 		}
 		switch c.Op {
 		case "word":
 			cc.word = regexp.MustCompile(`(?i)(^|[^\pL\pN_])` + regexp.QuoteMeta(cc.value) + `($|[^\pL\pN_])`)
-		case "gt", "lt":
+		case "gt", "gte", "lt", "lte":
 			switch cc.kind {
 			case "number":
 				n, ok := schema.ParseReal(cc.value)
@@ -161,6 +211,34 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 	return f, nil
 }
 
+// listValues reads the value of in/nin: an array of scalars, or one scalar
+// taken as a one-item list (D-4).
+func listValues(c Cond) ([]string, error) {
+	var items []any
+	switch x := c.Value.(type) {
+	case []any:
+		items = x
+	case []string:
+		for _, v := range x {
+			items = append(items, v)
+		}
+	default:
+		items = []any{x}
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		switch it.(type) {
+		case nil, []any, map[string]any:
+			return nil, fmt.Errorf("operator %s on %s: values must be text, numbers or booleans", c.Op, c.Field)
+		}
+		out = append(out, ValueString(it))
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("operator %s on %s needs at least one value", c.Op, c.Field)
+	}
+	return out, nil
+}
+
 func typeLabel(s *schema.Schema) string {
 	if s.Name == "" {
 		return "this file"
@@ -175,28 +253,41 @@ func numberOf(v string) (float64, bool) {
 	return schema.ParseReal(v)
 }
 
-func (c compiled) equal(v string) bool {
+func (c compiled) equal(v string) bool { return c.equalTo(v, c.value) }
+
+// equalTo compares v and want by the field kind.
+func (c compiled) equalTo(v, want string) bool {
 	switch c.kind {
 	case "number":
 		if n, ok := numberOf(v); ok {
-			if m, ok2 := numberOf(c.value); ok2 {
+			if m, ok2 := numberOf(want); ok2 {
 				return n == m
 			}
 		}
 	case "bool":
 		a, ok1 := schema.ParseBool(v)
-		b, ok2 := schema.ParseBool(c.value)
+		b, ok2 := schema.ParseBool(want)
 		if ok1 && ok2 {
 			return a == b
 		}
 	case "date":
 		a, _, ok1 := schema.ParseDate(v)
-		b, _, ok2 := schema.ParseDate(c.value)
+		b, _, ok2 := schema.ParseDate(want)
 		if ok1 && ok2 {
 			return a.Equal(b)
 		}
 	}
-	return v == c.value
+	return v == want
+}
+
+// inList reports whether v equals any of the in/nin values.
+func (c compiled) inList(v string) bool {
+	for _, w := range c.values {
+		if c.equalTo(v, w) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c compiled) cmp(v string) (int, bool) {
@@ -232,6 +323,10 @@ func (c compiled) match(r *rec.Block) bool {
 		return len(vals) > 0
 	case "ne":
 		return !slices.ContainsFunc(vals, c.equal)
+	case "in":
+		return slices.ContainsFunc(vals, c.inList)
+	case "nin":
+		return !slices.ContainsFunc(vals, c.inList)
 	}
 	for _, v := range vals {
 		switch c.op {
@@ -251,8 +346,9 @@ func (c compiled) match(r *rec.Block) bool {
 			if c.word.MatchString(v) {
 				return true
 			}
-		case "gt", "lt":
-			if r, ok := c.cmp(v); ok && ((c.op == "gt" && r > 0) || (c.op == "lt" && r < 0)) {
+		case "gt", "gte", "lt", "lte":
+			if r, ok := c.cmp(v); ok && ((c.op == "gt" && r > 0) || (c.op == "gte" && r >= 0) ||
+				(c.op == "lt" && r < 0) || (c.op == "lte" && r <= 0)) {
 				return true
 			}
 		}

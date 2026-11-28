@@ -91,7 +91,11 @@ func inputSchema[T any](single bool) *jsonschema.Schema {
 		}
 		if name == "where" && p.Items != nil {
 			p.Items.AdditionalProperties = nil
-			p.Items.Properties["value"] = &jsonschema.Schema{Types: []string{"string", "number", "boolean"}}
+			scalar := []string{"string", "number", "boolean"}
+			p.Items.Properties["value"] = &jsonschema.Schema{
+				Types: append(scalar, "array"),
+				Items: &jsonschema.Schema{Types: scalar},
+			}
 			if op := p.Items.Properties["op"]; op != nil {
 				op.Enum = make([]any, len(query.Ops))
 				for i, o := range query.Ops {

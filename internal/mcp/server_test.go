@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +72,27 @@ func TestTools(t *testing.T) {
 	}
 	if out, _ = call(t, cs, "count", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "eq", "value": "low"}}}); out != "1" {
 		t.Fatalf("count = %q", out)
+	}
+	// CA-10: in/nin/gte/lte are in the schema, and in takes an array
+	for _, tl := range tools.Tools {
+		if tl.Name != "query" {
+			continue
+		}
+		raw, _ := json.Marshal(tl.InputSchema)
+		for _, op := range []string{`"in"`, `"nin"`, `"gte"`, `"lte"`, `"array"`} {
+			if !strings.Contains(string(raw), op) {
+				t.Fatalf("query schema lacks %s: %s", op, raw)
+			}
+		}
+	}
+	if out, isErr = call(t, cs, "count", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "in", "value": []any{"low", "high"}}}}); isErr || out != "2" {
+		t.Fatalf("count in = %q", out)
+	}
+	if out, isErr = call(t, cs, "query", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "nin", "value": []any{"high"}}}, "fields": []any{"Id"}}); isErr || out != "Fact[1]{Id}\nf2\n" {
+		t.Fatalf("query nin = %q", out)
+	}
+	if out, isErr = call(t, cs, "count", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "in", "value": []any{"xpto"}}}}); !isErr || !strings.Contains(out, "allowed: high, low") {
+		t.Fatalf("enum check in = %q", out)
 	}
 	out, isErr = call(t, cs, "update", map[string]any{"where": []any{map[string]any{"field": "Id", "op": "eq", "value": "f1"}},
 		"set": map[string]any{"Text": "x"}, "append": map[string]any{"Text": "y"}})

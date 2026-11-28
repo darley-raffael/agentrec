@@ -23,9 +23,10 @@ import (
 var Version = "dev"
 
 const condHelp = `Conditions (-w, repeatable, combined with AND):
-  'Status = pending'  'Status != done'  'Port > 1000'  'Due < 2026-12-31'
+  'Status = pending'  'Status != done'  'Port > 1000'  'Port >= 1000'  'Due <= 2026-12-31'
+  'Status in pending,doing'  'Status nin done'  (in/nin: comma-separated; \, = literal comma)
   'Tags has infra'    'Text ~ redis'    'Text word CI'  'Due missing'  'Due present'
-On list fields (repeated fields) '=' and 'has' match a whole item; '~' on text matches a substring.`
+On list fields (repeated fields) '=', 'in' and 'has' match a whole item; '~' on text matches a substring.`
 
 const writeHelp = `Writes need an actor: --actor, or the AGENTREC_ACTOR environment variable.
 Writes wait up to 5s for the file lock (AGENTREC_LOCK_TIMEOUT, e.g. 30s, changes it).

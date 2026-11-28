@@ -75,6 +75,11 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"count", f, "-w", "Tags has spec"}, 0, "1"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--append", "Tags=review"}, 0, "1 record updated"},
 		{[]string{"query", f, "-w", "Status = done", "-f", "Id,Tags"}, 0, "Task[1]{Id|Tags}\nt1|docs;spec;review\n"},
+		{[]string{"count", f, "-w", "Status in done, doing"}, 0, "2"},
+		{[]string{"count", f, "-w", "Status nin done"}, 0, "1"},
+		{[]string{"query", f, "-w", "Id <= t1", "-f", "Id"}, 0, "Task[1]{Id}\nt1\n"},
+		{[]string{"count", f, "-w", "Status in"}, 1, "operator in needs a value"},
+		{[]string{"count", f, "-w", "Status in ,"}, 1, "needs at least one value"},
 		{[]string{"query", f, "--format", "json", "-w", "Id = t2", "-f", "Title"}, 0, `"Title": "Code\nit"`},
 		{[]string{"update", f, "-w", "Id = t2", "-s", "Status=pending"}, 0, "1 record updated"}, // -s shorthand
 		{[]string{"insert", f, "--json", `{"Id":"t3","Title":"x","Tags":[["a"]]}`}, 1, "no nested lists"},
