@@ -1,0 +1,241 @@
+// Package mcp exposes the agentrec operations as MCP tools over stdio.
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/darley-raffael/agentrec/internal/ops"
+	"github.com/darley-raffael/agentrec/internal/query"
+	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/store"
+)
+
+const instructions = `agentrec gives you structured data stored in recfiles. Do not read or edit the file directly: use these tools.
+Start with describe to learn the record types, fields and allowed values.
+Use count for "how many" questions and query with conditions to find records; do not count or filter rows yourself.
+Writes are validated against the schema; if a write is rejected nothing is changed and the error says how to fix it.`
+
+// Inputs. Optional fields use omitempty so the inferred JSON schema does not
+// mark them as required. Descriptions are short on purpose: tool schemas are
+// sent to the model on every turn.
+
+type describeIn struct {
+	File string `json:"file,omitempty" jsonschema:"data file (when several)"`
+}
+
+type queryIn struct {
+	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
+	Where   []query.Cond `json:"where,omitempty" jsonschema:"conditions, ANDed"`
+	Fields  []string     `json:"fields,omitempty" jsonschema:"fields to return"`
+	Sort    string       `json:"sort,omitempty" jsonschema:"sort field; -field for descending"`
+	Limit   int          `json:"limit,omitempty" jsonschema:"max records (default 100)"`
+	Include []string     `json:"include,omitempty"`
+	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
+}
+
+type countIn struct {
+	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
+	Where   []query.Cond `json:"where,omitempty" jsonschema:"conditions, ANDed"`
+	Include []string     `json:"include,omitempty"`
+}
+
+type insertIn struct {
+	File   string         `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Type   string         `json:"type,omitempty" jsonschema:"record type (when several or none yet)"`
+	Record map[string]any `json:"record" jsonschema:"field: value; arrays for list fields"`
+	Actor  string         `json:"actor,omitempty" jsonschema:"who changes (default: client name)"`
+}
+
+type updateIn struct {
+	File    string         `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Type    string         `json:"type,omitempty" jsonschema:"record type (when several)"`
+	Where   []query.Cond   `json:"where" jsonschema:"conditions, ANDed"`
+	Set     map[string]any `json:"set,omitempty" jsonschema:"field: new value (null removes)"`
+	Append  map[string]any `json:"append,omitempty" jsonschema:"field: values to add to a list"`
+	Include []string       `json:"include,omitempty"`
+	Actor   string         `json:"actor,omitempty" jsonschema:"who changes (default: client name)"`
+}
+
+type deleteIn struct {
+	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
+	Where   []query.Cond `json:"where" jsonschema:"conditions, ANDed"`
+	Include []string     `json:"include,omitempty"`
+}
+
+// inputSchema infers the schema of T, restricts condition operators to an
+// enum and drops the file parameter when only one file is served.
+func inputSchema[T any](single bool) *jsonschema.Schema {
+	sc, err := jsonschema.For[T](nil)
+	if err != nil {
+		panic(err)
+	}
+	if single {
+		delete(sc.Properties, "file")
+	}
+	for name, p := range sc.Properties {
+		if len(p.Types) > 0 { // []T is inferred as ["null","array"]; models only need "array"
+			p.Type, p.Types = "array", nil
+		}
+		if name == "include" && p.Items != nil {
+			p.Items.Enum = []any{"expired", "superseded"}
+		}
+		if name == "where" && p.Items != nil {
+			p.Items.AdditionalProperties = nil
+			p.Items.Properties["value"] = &jsonschema.Schema{Types: []string{"string", "number", "boolean"}}
+			if op := p.Items.Properties["op"]; op != nil {
+				op.Enum = make([]any, len(query.Ops))
+				for i, o := range query.Ops {
+					op.Enum[i] = o
+				}
+			}
+		}
+	}
+	return sc
+}
+
+func includes(list []string) (expired, superseded bool) {
+	for _, x := range list {
+		expired = expired || x == "expired"
+		superseded = superseded || x == "superseded"
+	}
+	return
+}
+
+type server struct{ files []string }
+
+func (s *server) file(name string) (string, error) {
+	if name == "" {
+		if len(s.files) == 1 {
+			return s.files[0], nil
+		}
+		return "", fmt.Errorf("pass file (one of: %s)", strings.Join(s.files, ", "))
+	}
+	var byBase []string
+	for _, f := range s.files {
+		if f == name {
+			return f, nil
+		}
+		if filepath.Base(f) == name {
+			byBase = append(byBase, f)
+		}
+	}
+	switch len(byBase) {
+	case 1:
+		return byBase[0], nil
+	case 0:
+		return "", fmt.Errorf("unknown file %q; files: %s", name, strings.Join(s.files, ", "))
+	}
+	return "", fmt.Errorf("file name %q is ambiguous; use the full path: %s", name, strings.Join(byBase, ", "))
+}
+
+func actorOf(req *sdk.CallToolRequest, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if a := os.Getenv("AGENTREC_ACTOR"); a != "" {
+		return a
+	}
+	if req != nil && req.Session != nil {
+		if p := req.Session.InitializeParams(); p != nil && p.ClientInfo != nil && p.ClientInfo.Name != "" {
+			return "mcp:" + p.ClientInfo.Name
+		}
+	}
+	return ""
+}
+
+func result(out string, err error) (*sdk.CallToolResult, any, error) {
+	if err != nil {
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "error: " + err.Error()}}}, nil, nil
+	}
+	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: out}}}, nil, nil
+}
+
+func (s *server) read(name string, fn func(*rec.Document) (string, error)) (string, error) {
+	path, err := s.file(name)
+	if err != nil {
+		return "", err
+	}
+	d, err := store.Read(path) // re-read on every call (RN-27)
+	if err != nil {
+		return "", err
+	}
+	return fn(d)
+}
+
+func (s *server) write(name string, create bool, fn func(*rec.Document) (string, error)) (string, error) {
+	path, err := s.file(name)
+	if err != nil {
+		return "", err
+	}
+	return store.Write(path, create, store.Options{}, fn)
+}
+
+// NewServer builds the MCP server for the given files.
+func NewServer(files []string, version string) *sdk.Server {
+	s := &server{files: files}
+	single := len(files) == 1
+	srv := sdk.NewServer(&sdk.Implementation{Name: "agentrec", Version: version}, &sdk.ServerOptions{Instructions: instructions})
+
+	sdk.AddTool(srv, &sdk.Tool{Name: "describe", InputSchema: inputSchema[describeIn](single), Description: "Schema of the data: types, fields, required fields, allowed values. Call it first."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in describeIn) (*sdk.CallToolResult, any, error) {
+			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Describe(d), nil }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "query", InputSchema: inputSchema[queryIn](single), Description: "List records matching where. Output: Type[shown/total]{f1|f2...}, then one row per record; '|' separates fields, ';' list values, empty = missing."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in queryIn) (*sdk.CallToolResult, any, error) {
+			exp, sup := includes(in.Include)
+			r := ops.Request{Type: in.Type, Where: in.Where, Fields: in.Fields, Sort: in.Sort, Limit: in.Limit,
+				IncludeExpired: exp, IncludeSuperseded: sup, Format: in.Format}
+			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Query(d, r, ops.Env{}) }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "count", InputSchema: inputSchema[countIn](single), Description: "Count records matching where. Use it for every 'how many' question."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in countIn) (*sdk.CallToolResult, any, error) {
+			exp, sup := includes(in.Include)
+			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
+			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Count(d, r, ops.Env{}) }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "insert", InputSchema: inputSchema[insertIn](single), Description: "Insert one record. Values are validated; provenance is automatic."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in insertIn) (*sdk.CallToolResult, any, error) {
+			r := ops.Request{Type: in.Type, Record: in.Record}
+			env := ops.Env{Actor: actorOf(req, in.Actor)}
+			return result(s.write(in.File, true, func(d *rec.Document) (string, error) { return ops.Insert(d, r, env) }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "update", InputSchema: inputSchema[updateIn](single), Description: "Change records matching where. set replaces values (null removes the field); append adds to a list field (creating it). Never set and append the same field."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in updateIn) (*sdk.CallToolResult, any, error) {
+			exp, sup := includes(in.Include)
+			r := ops.Request{Type: in.Type, Where: in.Where, Set: in.Set, Append: in.Append,
+				IncludeExpired: exp, IncludeSuperseded: sup}
+			env := ops.Env{Actor: actorOf(req, in.Actor)}
+			return result(s.write(in.File, false, func(d *rec.Document) (string, error) { return ops.Update(d, r, env) }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "delete", InputSchema: inputSchema[deleteIn](single), Description: "Delete records matching where."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in deleteIn) (*sdk.CallToolResult, any, error) {
+			exp, sup := includes(in.Include)
+			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
+			return result(s.write(in.File, false, func(d *rec.Document) (string, error) { return ops.Delete(d, r, ops.Env{}) }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "validate", InputSchema: inputSchema[describeIn](single), Description: "Check the file against its schema; lists problems with line numbers."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in describeIn) (*sdk.CallToolResult, any, error) {
+			return result(s.read(in.File, func(d *rec.Document) (string, error) { rep, _ := ops.Validate(d); return rep, nil }))
+		})
+	return srv
+}
+
+// Serve runs the MCP server on stdio until the client disconnects.
+func Serve(ctx context.Context, files []string, version string) error {
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Dir(f)); err != nil {
+			return &ops.Error{Code: ops.CodeUser, Msg: fmt.Sprintf("directory of %s does not exist", f)}
+		}
+	}
+	return NewServer(files, version).Run(ctx, &sdk.StdioTransport{})
+}

@@ -1,0 +1,310 @@
+// Package cli implements the agentrec command line (built with Cobra).
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/darley-raffael/agentrec/internal/mcp"
+	"github.com/darley-raffael/agentrec/internal/ops"
+	"github.com/darley-raffael/agentrec/internal/query"
+	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/store"
+)
+
+// Version is set at build time with -ldflags "-X github.com/darley-raffael/agentrec/internal/cli.Version=...".
+var Version = "dev"
+
+const condHelp = `Conditions (-w, repeatable, combined with AND):
+  'Status = pending'  'Status != done'  'Port > 1000'  'Due < 2026-12-31'
+  'Tags has infra'    'Text ~ redis'    'Text word CI'  'Due missing'  'Due present'
+On list fields (repeated fields) '=' and 'has' match a whole item; '~' on text matches a substring.`
+
+const writeHelp = `Writes need an actor: --actor, or the AGENTREC_ACTOR environment variable.
+Writes wait up to 5s for the file lock (AGENTREC_LOCK_TIMEOUT, e.g. 30s, changes it).
+In values, \n becomes a line break; repeat a field (-s Tags=a -s Tags=b) for lists.`
+
+const rootLong = `agentrec stores structured data for AI agents in recfiles (GNU recutils
+compatible) and exposes it through this CLI and an MCP server.
+
+Records before any %rec descriptor are addressed with -t '(untyped records)' in
+files that have several types.
+
+Exit codes: 0 ok, 1 usage/validation error, 2 conflict or locked (retry), 3 internal error.`
+
+// exitCode carries an exit status whose message was already printed.
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit %d", int(e)) }
+
+func userErr(format string, a ...any) error {
+	return &ops.Error{Code: ops.CodeUser, Msg: fmt.Sprintf(format, a...)}
+}
+
+// fileArg requires exactly one FILE argument with a helpful message.
+func fileArg(cmd *cobra.Command, args []string) error {
+	switch {
+	case len(args) == 0:
+		return userErr("%s needs FILE as an argument (see agentrec %s --help)", cmd.Name(), cmd.Name())
+	case len(args) > 1:
+		return userErr("unexpected argument %q: %s takes a single FILE", args[1], cmd.Name())
+	}
+	return nil
+}
+
+type opts struct {
+	typ, fields, sortBy, format, actor, jsonRec string
+	limit                                       int
+	inclExp, inclSup                            bool
+	where, setRec, setF, appendF, unset         []string
+}
+
+func addTypeFlag(c *cobra.Command, o *opts) {
+	c.Flags().StringVarP(&o.typ, "type", "t", "", "record type (needed when the file has several types)")
+}
+
+func addWhereFlags(c *cobra.Command, o *opts) {
+	c.Flags().StringArrayVarP(&o.where, "where", "w", nil, "condition 'FIELD OP VALUE' (repeatable)")
+	c.Flags().BoolVar(&o.inclExp, "include-expired", false, "include expired records")
+	c.Flags().BoolVar(&o.inclSup, "include-superseded", false, "include superseded records")
+}
+
+func addActorFlag(c *cobra.Command, o *opts) {
+	c.Flags().StringVar(&o.actor, "actor", "", "who makes the change (default: $AGENTREC_ACTOR)")
+}
+
+// request converts parsed flags into an ops.Request.
+func (o *opts) request() (ops.Request, error) {
+	req := ops.Request{Type: o.typ, Sort: o.sortBy, Limit: o.limit, Format: o.format,
+		IncludeExpired: o.inclExp, IncludeSuperseded: o.inclSup}
+	for _, w := range o.where {
+		c, err := query.ParseCLI(w)
+		if err != nil {
+			return req, userErr("%s", err)
+		}
+		req.Where = append(req.Where, c)
+	}
+	for f := range strings.SplitSeq(o.fields, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			req.Fields = append(req.Fields, f)
+		}
+	}
+	var err error
+	if req.Set, err = assignments(o.setF); err != nil {
+		return req, err
+	}
+	for _, u := range o.unset {
+		if req.Set == nil {
+			req.Set = map[string]any{}
+		}
+		if _, dup := req.Set[u]; dup {
+			return req, userErr("use --set OR --unset for field %s, not both", u)
+		}
+		req.Set[u] = nil
+	}
+	if req.Append, err = assignments(o.appendF); err != nil {
+		return req, err
+	}
+	if o.jsonRec != "" {
+		if err := json.Unmarshal([]byte(o.jsonRec), &req.Record); err != nil {
+			return req, userErr("--json must be a JSON object: %v", err)
+		}
+	} else if req.Record, err = assignments(o.setRec); err != nil {
+		return req, err
+	}
+	return req, nil
+}
+
+func (o *opts) env() ops.Env {
+	actor := o.actor
+	if actor == "" {
+		actor = os.Getenv("AGENTREC_ACTOR")
+	}
+	return ops.Env{Actor: actor}
+}
+
+func readCmd(use, short, long string, o *opts, fn func(*rec.Document, ops.Request, ops.Env) (string, error)) *cobra.Command {
+	return &cobra.Command{
+		Use: use, Short: short, Long: long, Args: fileArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			req, err := o.request()
+			if err != nil {
+				return err
+			}
+			d, err := store.Read(args[0])
+			if err != nil {
+				return err
+			}
+			out, err := fn(d, req, o.env())
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(cmd.OutOrStdout(), ensureNL(out))
+			return nil
+		},
+	}
+}
+
+func writeCmd(use, short, long string, create bool, o *opts, fn func(*rec.Document, ops.Request, ops.Env) (string, error)) *cobra.Command {
+	return &cobra.Command{
+		Use: use, Short: short, Long: long, Args: fileArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			req, err := o.request()
+			if err != nil {
+				return err
+			}
+			env := o.env()
+			out, err := store.Write(args[0], create, store.Options{}, func(d *rec.Document) (string, error) { return fn(d, req, env) })
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(cmd.OutOrStdout(), ensureNL(out))
+			return nil
+		},
+	}
+}
+
+// newRoot builds the command tree. A fresh tree per run keeps flag state
+// isolated (Run may be called many times in one process).
+func newRoot() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "agentrec",
+		Short:         "Recfile storage and tools for AI agents",
+		Long:          rootLong,
+		Version:       Version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.SetVersionTemplate("agentrec {{.Version}}\n")
+
+	var o opts
+	describe := readCmd("describe FILE", "Describe record types, fields and allowed values", "", &o,
+		func(d *rec.Document, _ ops.Request, _ ops.Env) (string, error) { return ops.Describe(d), nil })
+
+	query := readCmd("query FILE", "List records matching conditions", condHelp, &o, ops.Query)
+	addTypeFlag(query, &o)
+	addWhereFlags(query, &o)
+	query.Flags().StringVarP(&o.fields, "fields", "f", "", "comma-separated fields to show")
+	query.Flags().StringVar(&o.sortBy, "sort", "", "sort field; -FIELD for descending")
+	query.Flags().IntVar(&o.limit, "limit", 0, fmt.Sprintf("maximum records (default %d)", ops.DefaultLimit))
+	query.Flags().StringVar(&o.format, "format", "", "recview (default), rec or json")
+
+	count := readCmd("count FILE", "Count records matching conditions", condHelp, &o, ops.Count)
+	addTypeFlag(count, &o)
+	addWhereFlags(count, &o)
+
+	insert := writeCmd("insert FILE", "Insert a record", writeHelp, true, &o, ops.Insert)
+	addTypeFlag(insert, &o)
+	insert.Flags().StringArrayVarP(&o.setRec, "set", "s", nil, "FIELD=VALUE (repeatable)")
+	insert.Flags().StringVar(&o.jsonRec, "json", "", "the record as a JSON object")
+	addActorFlag(insert, &o)
+
+	update := writeCmd("update FILE", "Change records matching conditions", condHelp+"\n\n"+writeHelp, false, &o, ops.Update)
+	addTypeFlag(update, &o)
+	addWhereFlags(update, &o)
+	update.Flags().StringArrayVar(&o.setF, "set", nil, "FIELD=VALUE replaces the field (repeatable)")
+	update.Flags().StringArrayVar(&o.appendF, "append", nil, "FIELD=VALUE adds to a list field (repeatable)")
+	update.Flags().StringArrayVar(&o.unset, "unset", nil, "FIELD removes the field (repeatable)")
+	addActorFlag(update, &o)
+
+	del := writeCmd("delete FILE", "Delete records matching conditions", condHelp, false, &o, ops.Delete)
+	addTypeFlag(del, &o)
+	addWhereFlags(del, &o)
+
+	validate := &cobra.Command{
+		Use: "validate FILE", Short: "Check the file against its schema", Args: fileArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			d, err := store.Read(args[0])
+			if err != nil {
+				return err
+			}
+			rep, ok := ops.Validate(d)
+			fmt.Fprint(cmd.OutOrStdout(), rep)
+			if !ok {
+				return exitCode(ops.CodeUser)
+			}
+			return nil
+		},
+	}
+
+	mcpCmd := &cobra.Command{
+		Use: "mcp FILE...", Short: "Run the MCP server on stdio for one or more files",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return userErr("mcp needs at least one FILE")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return mcp.Serve(cmd.Context(), args, Version)
+		},
+	}
+
+	version := &cobra.Command{
+		Use: "version", Short: "Print the version", Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, _ []string) { fmt.Fprintln(cmd.OutOrStdout(), "agentrec", Version) },
+	}
+
+	root.AddCommand(describe, query, count, insert, update, del, validate, mcpCmd, version)
+	return root
+}
+
+// Run executes the CLI and returns the exit code.
+func Run(args []string, stdout, stderr io.Writer) int {
+	root := newRoot()
+	root.SetArgs(args)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	err := root.ExecuteContext(context.Background())
+	if err == nil {
+		return 0
+	}
+	var ec exitCode
+	if errors.As(err, &ec) {
+		return int(ec)
+	}
+	fmt.Fprintln(stderr, "agentrec:", err)
+	var e *ops.Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ops.CodeUser // flag and command errors reported by Cobra
+}
+
+// assignments turns FIELD=VALUE pairs into a map; a repeated field becomes a list.
+func assignments(pairs []string) (map[string]any, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	m := map[string]any{}
+	for _, p := range pairs {
+		k, v, ok := strings.Cut(p, "=")
+		if !ok || k == "" {
+			return nil, userErr("%q: expected FIELD=VALUE", p)
+		}
+		v = strings.ReplaceAll(v, `\n`, "\n")
+		switch cur := m[k].(type) {
+		case nil:
+			m[k] = v
+		case string:
+			m[k] = []any{cur, v}
+		case []any:
+			m[k] = append(cur, v)
+		}
+	}
+	return m, nil
+}
+
+func ensureNL(s string) string {
+	if strings.HasSuffix(s, "\n") {
+		return s
+	}
+	return s + "\n"
+}

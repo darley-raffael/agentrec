@@ -1,0 +1,150 @@
+package cli
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+)
+
+var bin string
+
+func TestMain(m *testing.M) {
+	// AGENTREC_BIN runs the end-to-end tests against a prebuilt binary
+	// (e.g. a release artifact) instead of building one.
+	if b := os.Getenv("AGENTREC_BIN"); b != "" {
+		bin = b
+		os.Exit(m.Run())
+	}
+	dir, err := os.MkdirTemp("", "agentrec-bin")
+	if err != nil {
+		panic(err)
+	}
+	bin = filepath.Join(dir, "agentrec")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/agentrec").CombinedOutput(); err != nil {
+		panic(string(out))
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+type res struct {
+	out, err string
+	code     int
+}
+
+func run(t *testing.T, env []string, args ...string) res {
+	t.Helper()
+	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), env...)
+	var o, e bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &o, &e
+	err := cmd.Run()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return res{o.String(), e.String(), code}
+}
+
+func TestEndToEnd(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "tasks.rec")
+	actor := []string{"AGENTREC_ACTOR=agent:e2e"}
+
+	if r := run(t, nil, "insert", f, "-t", "Task", "-s", "Id=t1", "-s", "Title=Write spec"); r.code != 1 || !strings.Contains(r.err, "actor is required") {
+		t.Fatalf("insert without actor: %+v", r)
+	}
+	steps := []struct {
+		args []string
+		code int
+		out  string
+	}{
+		{[]string{"insert", f, "-t", "Task", "-s", "Id=t1", "-s", "Title=Write spec", "-s", "Status=pending", "-s", "Tags=docs", "-s", "Tags=spec"}, 0, "inserted 1 record"},
+		{[]string{"insert", f, "--json", `{"Id":"t2","Title":"Code\nit","Status":"doing","Tags":["code"]}`}, 0, "inserted 1 record"},
+		{[]string{"count", f, "-w", "Tags has spec"}, 0, "1"},
+		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--append", "Tags=review"}, 0, "1 record updated"},
+		{[]string{"query", f, "-w", "Status = done", "-f", "Id,Tags"}, 0, "Task[1]{Id|Tags}\nt1|docs;spec;review\n"},
+		{[]string{"query", f, "--format", "json", "-w", "Id = t2", "-f", "Title"}, 0, `"Title": "Code\nit"`},
+		{[]string{"update", f, "--set", "Status=x"}, 1, "at least one condition"},
+		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=x", "--unset", "Status"}, 1, "use --set OR --unset"},
+		{[]string{"update", f, "-w", "Id = t1", "--set", "Nope=1"}, 1, `unknown field "Nope"`},
+		{[]string{"query", f, "-w", "Status like x"}, 1, "unknown operator"},
+		{[]string{"delete", f, "-w", "Id = t2"}, 0, "1 record deleted"},
+		{[]string{"validate", f}, 0, "1 records in 1 types: 0 errors"},
+		{[]string{"describe", f}, 0, "Type Task: 1 records."},
+		{[]string{"query", filepath.Join(t.TempDir(), "missing.rec")}, 1, "does not exist"},
+		{[]string{"bogus", f}, 1, "unknown command"},
+		{[]string{"query"}, 1, "needs FILE"},
+		{[]string{"query", "-w", "Status = done", f}, 0, "Task[1]{"}, // flags before FILE (Cobra)
+		{[]string{"query", f, "extra"}, 1, "unexpected argument"},
+	}
+	for _, s := range steps {
+		r := run(t, actor, s.args...)
+		text := r.out + r.err
+		if r.code != s.code || !strings.Contains(text, s.out) {
+			t.Fatalf("%v: code %d (want %d)\nstdout: %s\nstderr: %s\nwant: %q", s.args, r.code, s.code, r.out, r.err, s.out)
+		}
+	}
+	data, _ := os.ReadFile(f)
+	if !strings.Contains(string(data), "Created_by: agent:e2e") || !strings.Contains(string(data), "Updated_by: agent:e2e") {
+		t.Fatalf("provenance missing:\n%s", data)
+	}
+	if r := run(t, nil, "version"); r.code != 0 || !strings.HasPrefix(r.out, "agentrec ") {
+		t.Fatal(r)
+	}
+}
+
+func TestValidateExitCode(t *testing.T) { // CA-7
+	f := filepath.Join(t.TempDir(), "x.rec")
+	_ = os.WriteFile(f, []byte("%rec: T\n%mandatory: Title\n\nId: 1\n"), 0o644)
+	r := run(t, nil, "validate", f)
+	if r.code != 1 || !strings.Contains(r.out, "line 4: T (record at line 4): field Title: mandatory field is missing") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestConcurrentProcesses(t *testing.T) { // CA-18
+	f := filepath.Join(t.TempDir(), "n.rec")
+	_ = os.WriteFile(f, []byte("%rec: Note\n%key: Id\n"), 0o644)
+	var wg sync.WaitGroup
+	results := make([]res, 20)
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = run(t, []string{"AGENTREC_ACTOR=p"}, "insert", f, "-s", fmt.Sprintf("Id=n%d", i))
+		}()
+	}
+	wg.Wait()
+	ok := 0
+	for _, r := range results {
+		switch r.code {
+		case 0:
+			ok++
+		case 2: // explicit, retryable failure is acceptable
+		default:
+			t.Errorf("unexpected failure: %+v", r)
+		}
+	}
+	r := run(t, nil, "count", f)
+	if strings.TrimSpace(r.out) != fmt.Sprint(ok) {
+		t.Fatalf("count %q, successful inserts %d", r.out, ok)
+	}
+	if v := run(t, nil, "validate", f); v.code != 0 {
+		t.Fatal(v.out)
+	}
+	if ok < 20 {
+		t.Logf("%d of 20 inserts reported a retryable conflict", 20-ok)
+	}
+}
