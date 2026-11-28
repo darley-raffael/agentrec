@@ -48,7 +48,7 @@ não tocados (por exemplo, editados à mão) não bloqueiam escritas em outros r
 | `%size` | Quantidade de registros (`%size: <= 100`). |
 | `%type`, `%typedef` | Tipos: `int`, `real`, `range`, `bool`, `date`, `enum`, `line`, `size`, `regexp`, `email`, `uuid`, `field` e `rec` (referência a outro tipo; a chave precisa existir). |
 | `%auto` | `insert` gera o valor quando ele não é informado: maior inteiro + 1, UUID v4 ou data atual, conforme o tipo. |
-| `%sort` | Ordem padrão dos resultados de `query`. O arquivo **não** é reordenado. |
+| `%sort` | Ordem padrão dos resultados de `query`, sempre ascendente (como no GNU). O arquivo **não** é reordenado. Um valor que não é nome de campo (`-data`) é erro no `validate` e é ignorado pelo `query`; para ordem descendente, use `--sort -data` na consulta. Campo inexistente é aviso. |
 | `%doc` | Descrição do tipo, mostrada no `describe`. |
 | `%constraint`, `%confidential` | Preservados, mas não aplicados (aparecem como "not enforced" no `describe`). |
 | `%agentrec_list` | Declara que um campo é lista; com separador, grava a lista numa linha só (ver abaixo). |

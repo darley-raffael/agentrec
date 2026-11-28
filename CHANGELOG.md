@@ -6,6 +6,13 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+### Corrigido
+
+- `%sort` com valor que não é nome de campo (como `-data`) passava no `validate` e fazia todo
+  `query` falhar; agora é erro de esquema com a explicação, e o `query` o ignora. Campo de `%sort`
+  inexistente é aviso. A dica de ordenação do `describe` deixa claro que `--sort -campo` é
+  parâmetro da consulta (#12).
+
 ## [0.3.0] - 2026-11-28
 
 ### Adicionado

@@ -358,6 +358,11 @@ func Compile(set *rec.RecordSet) *Schema {
 	s.infer(set.Records)
 	s.checkDocs()
 	s.checkDerived()
+	for _, f := range s.Sort { // sort-invalido RN-2
+		if !s.Known(f) {
+			s.issue("%sort", f, fmt.Sprintf("%%sort field %s is not a field of %s; it is ignored", f, s.Name), true)
+		}
+	}
 	return s
 }
 
@@ -417,7 +422,14 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 			s.Allowed = append(s.Allowed, fieldList(v)...)
 			declare(fieldList(v)...)
 		case "%sort":
-			s.Sort = append(s.Sort, fieldList(v)...)
+			for _, f := range fieldList(v) {
+				if !rec.ValidFieldName(f) { // e.g. -data (sort-invalido RN-1)
+					name := strings.TrimLeft(f, "-+")
+					s.issue("%sort", name, fmt.Sprintf("%%sort value %q is not a field name: %%sort only sorts ascending; for descending order, query with --sort -%s (MCP sort: \"-%s\")", f, name, name), false)
+					continue
+				}
+				s.Sort = append(s.Sort, f)
+			}
 		case "%auto":
 			s.Auto = append(s.Auto, fieldList(v)...)
 			declare(fieldList(v)...)

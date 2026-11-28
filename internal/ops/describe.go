@@ -64,7 +64,7 @@ func describeSet(sb *strings.Builder, set *rec.RecordSet, s *schema.Schema) {
 	}
 	if len(s.Sort) == 0 { // escritas-e-esquema RN-5
 		if f := firstDateField(s); f != "" {
-			extra = append(extra, fmt.Sprintf("no default sort: results come in file order; use sort -%s for the most recent first", f))
+			extra = append(extra, fmt.Sprintf("no default sort: results come in file order; for the most recent first, query with --sort -%s (MCP sort: \"-%s\"); %%sort in the schema only sorts ascending", f, f))
 		}
 	}
 	for _, f := range sortedKeys(s.Lists) {

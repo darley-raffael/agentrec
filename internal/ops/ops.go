@@ -182,7 +182,9 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 	keys := query.ParseSort(req.Sort)
 	if len(keys) == 0 {
 		for _, f := range t.sc.Sort {
-			keys = append(keys, query.SortKey{Field: f})
+			if t.sc.Known(f) { // an unknown %sort field is a validate warning, not a query failure
+				keys = append(keys, query.SortKey{Field: f})
+			}
 		}
 	}
 	for _, k := range keys {
