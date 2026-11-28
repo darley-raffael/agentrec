@@ -14,17 +14,14 @@ Todas as mudanças relevantes do agentrec. O formato segue
   `irm .../install.ps1 | iex` (Windows), com checksum conferido.
 - `query --nearest Campo=valor [--per A,B]` (MCP: `nearest`, `per`): o registro mais próximo de
   um valor (número ou data), por grupo.
-
 - `update`/`delete --expect N` (MCP: `expect`): trava otimista; outra quantidade não grava nada
   e sai com 2.
 - `%agentrec_doc`: documentação de campos e de valores de `enum`, mostrada no `describe`.
 - `describe` sugere ordenação quando o tipo tem campo de data e não tem `%sort`.
 - `%agentrec_ref ... warn`: referências quebradas como aviso, sem bloquear escritas.
-
 - `%agentrec_derive: Campo Origem regex`: campo virtual calculado da origem, usável em filtros,
   projeção, ordenação, agrupamento e `--nearest`; nunca é gravado.
 - `--format table` (com `--width`) e `--format md` no `query` e no `aggregate`.
-
 - `agentrec import`: cria um recfile de CSV, JSON ou JSONL, deduzindo tipos, `enum`,
   `%mandatory`, listas e objetos.
 - `agentrec upgrade` (`--check`, `--version`, `--force`): atualiza o próprio executável a partir
