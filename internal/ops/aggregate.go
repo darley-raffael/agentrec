@@ -68,13 +68,20 @@ type group struct {
 
 // groupsOf splits records by the combination of group_by values; a missing
 // field is the empty value and each item of a list makes its own group (RN-4).
-func groupsOf(recs []*rec.Block, by []string) []*group {
+func groupsOf(recs []*rec.Block, by []string, norm func(field, v string) string) []*group {
 	index := map[string]*group{}
 	var order []*group
 	for _, r := range recs {
 		combos := [][]string{{}}
 		for _, f := range by {
-			vals := uniq(r.GetAll(f))
+			var vals []string
+			seen := map[string]bool{}
+			for _, v := range r.GetAll(f) {
+				if k := norm(f, v); !seen[k] {
+					seen[k] = true
+					vals = append(vals, v)
+				}
+			}
 			if len(vals) == 0 {
 				vals = []string{""}
 			}
@@ -87,7 +94,11 @@ func groupsOf(recs []*rec.Block, by []string) []*group {
 			combos = next
 		}
 		for _, c := range combos {
-			k := strings.Join(c, "\x00")
+			parts := make([]string, len(c))
+			for i, v := range c {
+				parts[i] = norm(by[i], v)
+			}
+			k := strings.Join(parts, "\x00")
 			g := index[k]
 			if g == nil {
 				g = &group{vals: c}
@@ -112,11 +123,16 @@ func uniq(xs []string) []string {
 	return out
 }
 
+// number reads a numeric value; NaN and infinities are unreadable (RN-3).
 func number(v string) (float64, bool) {
 	if n, ok := schema.ParseInt(v); ok {
 		return float64(n), true
 	}
-	return schema.ParseReal(v)
+	f, ok := schema.ParseReal(v)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
 }
 
 func formatNumber(f float64, decimals int) string {
@@ -125,6 +141,9 @@ func formatNumber(f float64, decimals int) string {
 		f = math.Round(f*p) / p
 	}
 	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		if f == 0 {
+			return "0"
+		}
 		return strconv.FormatInt(int64(f), 10)
 	}
 	return strconv.FormatFloat(f, 'f', -1, 64)
@@ -137,6 +156,8 @@ func (t *target) compute(m metric, recs []*rec.Block) string {
 	}
 	kind := t.sc.Kind(m.field)
 	var sum float64
+	var isum int64
+	exact := true // every value so far is an integer and the sum fits in int64
 	var n int
 	best, have := "", false
 	for _, r := range recs {
@@ -149,6 +170,15 @@ func (t *target) compute(m metric, recs []*rec.Block) string {
 				}
 				sum += f
 				n++
+				if i, isInt := schema.ParseInt(v); exact && isInt {
+					if s := isum + i; (i > 0 && s < isum) || (i < 0 && s > isum) {
+						exact = false
+					} else {
+						isum = s
+					}
+				} else {
+					exact = false
+				}
 			case "min", "max":
 				if !readable(kind, v) {
 					continue
@@ -169,7 +199,10 @@ func (t *target) compute(m metric, recs []*rec.Block) string {
 		if n == 0 {
 			return ""
 		}
-		return formatNumber(sum, -1)
+		if exact {
+			return strconv.FormatInt(isum, 10)
+		}
+		return formatNumber(sum, 10)
 	case "avg":
 		if n == 0 {
 			return ""
@@ -232,9 +265,10 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 		return "", err
 	}
 	cols := append([]string{}, req.GroupBy...)
-	numeric := map[string]bool{}
+	numeric, metricCols := map[string]bool{}, map[string]bool{}
 	for _, m := range metrics {
 		cols = append(cols, m.col)
+		metricCols[m.col] = true
 		numeric[m.col] = m.fn == "count" || m.fn == "sum" || m.fn == "avg" || t.sc.Kind(m.field) == "number"
 	}
 	kinds := make([]string, len(cols))
@@ -248,7 +282,15 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 		}
 	}
 	var rows [][]string
-	groups := groupsOf(recs, req.GroupBy)
+	// numbers group by value: 01 and 1 are the same group
+	groups := groupsOf(recs, req.GroupBy, func(field, v string) string {
+		if t.sc.Kind(field) == "number" {
+			if f, ok := number(v); ok {
+				return formatNumber(f, -1)
+			}
+		}
+		return v
+	})
 	if len(req.GroupBy) == 0 && len(groups) == 0 {
 		groups = []*group{{}}
 	}
@@ -270,7 +312,7 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 	if len(rows) > limit {
 		rows = rows[:limit]
 	}
-	g := render.Groups{Type: t.set.Name, Total: total, Cols: cols, Rows: rows, Numeric: numeric}
+	g := render.Groups{Type: t.set.Name, Total: total, Cols: cols, Rows: rows, Metric: metricCols}
 	switch req.Format {
 	case "", "recview":
 		return g.Recview(), nil

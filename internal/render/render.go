@@ -4,6 +4,7 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -20,8 +21,9 @@ type Table struct {
 	// Expanded maps a reference field and one of its values to the
 	// referenced record (query expand); Extra holds those records grouped by
 	// type, rendered after the main table in recview and rec.
-	Expanded map[string]map[string]*rec.Block
-	Extra    []Table
+	Expanded     map[string]map[string]*rec.Block
+	ExpandedList map[string]func(field string) bool // lists of the referenced type
+	Extra        []Table
 }
 
 func (t Table) columns() []string {
@@ -163,12 +165,16 @@ func typeOr(s string) string {
 
 // object converts an expanded record to a JSON object; repeated fields are
 // arrays.
-func object(b *rec.Block) map[string]any {
+func object(b *rec.Block, isList func(string) bool) map[string]any {
 	m := map[string]any{}
 	for _, f := range b.Fields() {
 		switch cur := m[f.Name].(type) {
 		case nil:
-			m[f.Name] = f.Value
+			if isList != nil && isList(f.Name) {
+				m[f.Name] = []string{f.Value}
+			} else {
+				m[f.Name] = f.Value
+			}
 		case string:
 			m[f.Name] = []string{cur, f.Value}
 		case []string:
@@ -188,7 +194,7 @@ func JSON(t Table) string {
 			vals := make([]any, 0, len(r.GetAll(c)))
 			for _, v := range r.GetAll(c) {
 				if b := t.Expanded[c][v]; b != nil {
-					vals = append(vals, object(b))
+					vals = append(vals, object(b, t.ExpandedList[c]))
 				} else {
 					vals = append(vals, v)
 				}
@@ -210,11 +216,11 @@ func JSON(t Table) string {
 
 // Groups is an aggregate result: one row per group (aggregate RN-5).
 type Groups struct {
-	Type    string
-	Total   int // groups before limit
-	Cols    []string
-	Rows    [][]string
-	Numeric map[string]bool // columns rendered as JSON numbers
+	Type   string
+	Total  int // groups before limit
+	Cols   []string
+	Rows   [][]string
+	Metric map[string]bool // metric columns: JSON number when the value is a number literal, null when empty
 }
 
 func (g Groups) header(sep string) string {
@@ -254,6 +260,8 @@ func (g Groups) Rec() string {
 	return fmt.Sprintf("# %s: %d of %d groups\n", typeOr(g.Type), len(g.Rows), g.Total) + strings.Join(parts, "\n")
 }
 
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+
 // JSON renders {"type","total","shown","groups":[{column: value}]}; metric
 // columns are numbers, missing values are null.
 func (g Groups) JSON() string {
@@ -263,14 +271,10 @@ func (g Groups) JSON() string {
 		for i, v := range row {
 			c := g.Cols[i]
 			switch {
-			case g.Numeric[c] && v == "":
+			case g.Metric[c] && v == "":
 				m[c] = nil
-			case g.Numeric[c]:
-				if f, err := strconv.ParseFloat(v, 64); err == nil {
-					m[c] = json.Number(strconv.FormatFloat(f, 'f', -1, 64))
-					continue
-				}
-				m[c] = v
+			case g.Metric[c] && jsonNumber.MatchString(v):
+				m[c] = json.Number(v) // the value as computed or stored, without float rounding
 			default:
 				m[c] = v
 			}

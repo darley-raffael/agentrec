@@ -80,6 +80,20 @@ zeca|14|61.2
 - D-8: A chave normalizada vale para campo-chave com tipo `int`, `real` ou `range`; em outros
   tipos a comparação continua por texto. A forma gravada no arquivo não muda.
 
+- D-9: Correções da revisão contra a spec (2026-11-28).
+  - `Supersedes` passou a comparar pela chave normalizada (validação e ocultação); a chave
+    normalizada tinha quebrado o `Supersedes` com chave numérica gravada fora da forma canônica.
+  - Métricas: `NaN`/infinitos ilegíveis; `sum` de inteiros em `int64` exato (cai para ponto
+    flutuante só se estourar); `sum` de reais arredondado a 10 casas; JSON emite o valor como
+    número só quando ele já é um literal numérico válido (sem arredondar), e `null` em toda
+    métrica vazia.
+  - `group_by` agrupa campo numérico pela leitura numérica.
+  - `expand`: arquivo externo ilegível não interrompe a consulta (valores ficam como texto,
+    coerente com o aviso do `validate`); auto-referência por `%agentrec_ref` vira a mesma tabela
+    de `%type rec`; objetos expandidos usam as listas do tipo referenciado; campo expandido
+    precisa estar em `fields` quando há projeção; caminhos comparados depois de resolver links
+    simbólicos.
+
 ## Riscos
 
 - **Ferramentas MCP:** passam de 8 para 9; o esquema enviado no início da sessão cresce cerca de

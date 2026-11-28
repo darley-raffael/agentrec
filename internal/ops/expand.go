@@ -18,7 +18,9 @@ func (t *target) refTargetOf(d *rec.Document, l *loader, field string) (*refTarg
 	if ref, ok := t.sc.Refs[field]; ok {
 		rt, err := l.target(ref)
 		if err != nil {
-			return nil, userErr("cannot expand %s: %v", field, err)
+			// like validate, an unreadable file does not stop the query:
+			// the values stay as text (RN-8)
+			return nil, nil
 		}
 		return rt, nil
 	}
@@ -44,13 +46,22 @@ func (t *target) refTargetOf(d *rec.Document, l *loader, field string) (*refTarg
 func (t *target) expand(d *rec.Document, tbl *render.Table, fields []string, env Env) error {
 	l := env.loader(d)
 	tbl.Expanded = map[string]map[string]*rec.Block{}
+	tbl.ExpandedList = map[string]func(string) bool{}
 	extra := map[string]int{} // target identity -> index in tbl.Extra
 	seen := map[*rec.Block]bool{}
 	for _, f := range fields {
+		if len(tbl.Fields) > 0 && !contains(tbl.Fields, f) {
+			return userErr("expand field %s must also be in fields", f)
+		}
 		rt, err := t.refTargetOf(d, l, f)
 		if err != nil {
 			return err
 		}
+		if rt == nil {
+			continue
+		}
+		sc := rt.sc
+		tbl.ExpandedList[f] = func(name string) bool { fi := sc.Field(name); return fi != nil && fi.Multi }
 		index := rt.byKey()
 		id := rt.file + "\x00" + rt.set.Name
 		m := map[string]*rec.Block{}
@@ -67,7 +78,6 @@ func (t *target) expand(d *rec.Document, tbl *render.Table, fields []string, env
 				seen[b] = true
 				i, ok := extra[id]
 				if !ok {
-					sc := rt.sc
 					name := rt.set.Name
 					if rt.file != "" {
 						name = fmt.Sprintf("%s@%s", name, rt.file)

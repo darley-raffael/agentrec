@@ -48,10 +48,11 @@ func (l *loader) path(file string) string {
 
 func (l *loader) target(ref schema.ExtRef) (*refTarget, error) {
 	path := l.path(ref.File)
+	file := ref.File
 	var d *rec.Document
 	switch {
 	case l.env.Path != "" && samePath(path, l.env.Path):
-		d = l.cur
+		d, file = l.cur, "" // same file: like %type FIELD rec TYPE
 	case l.cache[path] != nil:
 		d = l.cache[path]
 	case l.env.Load == nil:
@@ -84,13 +85,21 @@ func (l *loader) target(ref schema.ExtRef) (*refTarget, error) {
 	if sc.Key == "" {
 		return nil, fmt.Errorf("type %s in %s has no %%key", set.Name, ref.File)
 	}
-	return &refTarget{set: set, sc: sc, file: ref.File}, nil
+	return &refTarget{set: set, sc: sc, file: file}, nil
 }
 
 func samePath(a, b string) bool {
-	x, err1 := filepath.Abs(a)
-	y, err2 := filepath.Abs(b)
-	return err1 == nil && err2 == nil && x == y
+	return canonical(a) == canonical(b)
+}
+
+func canonical(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return p
 }
 
 // resolver adapts the loader to schema.ValidateWith.

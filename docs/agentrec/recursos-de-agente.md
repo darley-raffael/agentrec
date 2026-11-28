@@ -65,3 +65,34 @@ Created_at: 2026-11-27T15:04:05-03:00
 - Uma chave inexistente, um ciclo (A substitui B, B substitui A) ou um registro que substitui a
   si mesmo são erros de validação, e a escrita que os criaria é recusada.
 - Exige `%key` no tipo; sem chave, a substituição gera só um aviso.
+
+## Referências entre arquivos
+
+`%type: Campo rec Tipo` referencia um tipo do mesmo arquivo. Para referenciar outro arquivo, use
+o descritor `%agentrec_ref`, que o GNU recutils ignora:
+
+```rec
+%rec: Aprendizado
+%key: Id
+%agentrec_ref: Origem canais.rec Canal
+%agentrec_ref: Testes leituras.rec
+
+Id: camera-parada
+Origem: ricksclips
+Testes: C004@44h
+Testes: C002@48h
+```
+
+- O caminho é relativo ao diretório do arquivo que tem o descritor (como um link Markdown);
+  caminho absoluto também vale. O tipo pode ser omitido quando o outro arquivo tem um tipo só.
+- `validate` e toda escrita conferem que cada valor existe como chave no outro arquivo. Se o
+  arquivo não existe, ou o tipo não tem `%key`, o resultado é um aviso ("not checked"), não erro.
+- `query --expand Origem,Testes` (MCP: `expand`) traz os registros referenciados: no `json`, como
+  objetos no lugar do valor; no `recview` e no `rec`, em tabelas depois da principal
+  (`Canal@canais.rec[1]{...}`), sem repetição. Também funciona com `%type: Campo rec Tipo`.
+- Se o outro arquivo não pode ser lido, o `expand` mantém os valores como texto (o `validate`
+  avisa). Com projeção (`--fields`), o campo expandido precisa estar nela.
+- O caminho de `%agentrec_ref` pode apontar para qualquer arquivo legível, inclusive fora dos
+  arquivos servidos pelo MCP.
+- A referência reversa ("quem cita esta leitura?") é uma consulta comum no tipo que referencia:
+  `agentrec query aprendizados.rec -w 'Testes has C007@48h'`.

@@ -110,3 +110,43 @@ func TestAggregateErrors(t *testing.T) {
 		mustErr(t, err, want)
 	}
 }
+
+func TestAggregateReviewFixes(t *testing.T) {
+	run := func(body string, req Request) string {
+		t.Helper()
+		out, err := Aggregate(doc(t, body), req, env())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// NaN/Inf are unreadable, JSON stays valid
+	if got := run("%rec: R\n\nV: 1\n\nV: +Inf\n", Request{Metrics: []string{"sum:V", "max:V"}, Format: "json"}); !strings.Contains(got, `"sum(V)": 1`) || !strings.Contains(got, `"max(V)": 1`) {
+		t.Fatalf("inf/nan:\n%s", got)
+	}
+	// exact integer sum; max keeps the stored value
+	got := run("%rec: R\n%type: V int\n\nV: 9007199254740993\n\nV: 2\n", Request{Metrics: []string{"sum:V", "max:V"}, Format: "json"})
+	if !strings.Contains(got, `"sum(V)": 9007199254740995`) || !strings.Contains(got, `"max(V)": 9007199254740993`) {
+		t.Fatalf("big ints:\n%s", got)
+	}
+	// float sum without binary noise
+	if got := run("%rec: R\n%type: V real\n\nV: 0.1\n\nV: 0.2\n", Request{Metrics: []string{"sum:V"}}); got != "R[1]{sum(V)}\n0.3\n" {
+		t.Fatalf("float sum: %q", got)
+	}
+	// numeric group values group by value; empty text metric is null in JSON
+	body := "%rec: R\n%type: G int\n\nG: 01\nN: b\n\nG: 1\nN: a\n\nG: 2\n"
+	if got := run(body, Request{GroupBy: []string{"G"}, Metrics: []string{"count", "min:N"}}); got != "R[2]{G|count|min(N)}\n01|2|a\n2|1|\n" {
+		t.Fatalf("numeric groups: %q", got)
+	}
+	if got := run(body, Request{GroupBy: []string{"G"}, Metrics: []string{"min:N"}, Format: "json"}); !strings.Contains(got, `"min(N)": null`) {
+		t.Fatalf("null:\n%s", got)
+	}
+	// sort by a group column, descending
+	if got := run(body, Request{GroupBy: []string{"G"}, Sort: "-G"}); got != "R[2]{G|count}\n2|1\n01|2\n" {
+		t.Fatalf("sort group desc: %q", got)
+	}
+	// RN-2 with a field inferred as numeric (no %type)
+	if got := run("%rec: R\n\nV: 2\n\nV: 3\n", Request{Metrics: []string{"avg:V"}}); got != "R[1]{avg(V)}\n2.5\n" {
+		t.Fatalf("inferred numeric: %q", got)
+	}
+}

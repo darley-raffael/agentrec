@@ -5,7 +5,7 @@ description: CLI, servidor MCP, filtros e a saída compacta recview.
 
 # Operações
 
-As oito operações existem na CLI e no servidor MCP, com o mesmo comportamento: as duas
+As nove operações existem na CLI e no servidor MCP, com o mesmo comportamento: as duas
 interfaces chamam o mesmo código (`internal/ops`).
 
 | Operação | O que faz |
@@ -13,6 +13,7 @@ interfaces chamam o mesmo código (`internal/ops`).
 | `describe` | Resume os tipos: campos, tipos, obrigatoriedade, valores permitidos e `%doc`. É curto de propósito (cerca de 170 tokens para 7 campos) para ir no início da sessão do agente. |
 | `query` | Lista registros que satisfazem as condições, com projeção de campos, ordenação e limite (padrão: 100). |
 | `count` | Só a quantidade de registros. Use em toda pergunta do tipo "quantos". |
+| `aggregate` | `count`, `sum`, `avg`, `min` e `max` sobre os registros filtrados, opcionalmente por grupo (`group_by`). Use para totais, médias e comparações entre grupos. |
 | `insert` | Cria um registro, convertendo os valores para os tipos declarados. |
 | `update` | `set` substitui valores (`null`/`--unset` remove o campo); `append` acrescenta a uma lista e a cria se não existir. Usar os dois no mesmo campo é recusado. |
 | `upsert` | Grava um registro pela chave: cria se a chave não existe; se existe, altera só os campos enviados (`null`/`--unset` remove) e mantém os outros. Responde `inserted <chave>` ou `updated <chave>`. |
@@ -44,6 +45,28 @@ As condições combinam com E.
 Um valor fora de um `enum` é recusado já no filtro, com a lista de valores permitidos; em
 `in`/`nin`, cada valor é conferido.
 
+## Agregações
+
+```sh
+agentrec aggregate leituras.rec --group-by Canal -m count -m avg:Ficaram --sort '-avg(Ficaram)'
+```
+
+```
+Leitura[2]{Canal|count|avg(Ficaram)}
+imensitude|9|76.41
+zeca|14|61.2
+```
+
+- Métricas (`-m`, repetível; no MCP, `metrics`): `count`, `sum:CAMPO`, `avg:CAMPO`,
+  `min:CAMPO`, `max:CAMPO`. Sem métrica, vale `count`.
+- `sum` e `avg` exigem campo numérico. `min` e `max` comparam pelo tipo (número, data ou texto).
+  Registros sem o campo, ou com valor ilegível no tipo, ficam fora da métrica (mas contam no
+  `count`). `avg` sai com até 4 casas.
+- `--group-by A,B` calcula por combinação de valores. Registro sem o campo vai para o grupo vazio;
+  campo de lista põe o registro num grupo por item.
+- `--sort` aceita uma coluna do resultado (`-coluna` para decrescente); o padrão é a ordem dos
+  valores de grupo. `--limit` limita os grupos. No `json`, as métricas são números.
+
 ## Saída compacta (recview)
 
 ```
@@ -67,6 +90,8 @@ agentrec describe memoria.rec
 agentrec query memoria.rec -w 'Confidence = high' -w 'Tags has infra' -f Id,Text --sort -Created --limit 20
 agentrec count memoria.rec -w 'Expires missing'
 agentrec query memoria.rec -w 'Confidence in high,medium' -w 'Created >= 2026-11-01' -w 'Tags nin rascunho'
+agentrec query memoria.rec -w 'Id = f51' --expand Origem      # registros referenciados
+agentrec aggregate memoria.rec --group-by Confidence -m count
 agentrec insert memoria.rec -t Fact -s Id=f51 -s 'Text=Usuário prefere pt-br' -s Tags=preferencia --actor agent:suporte
 agentrec update memoria.rec -w 'Id = f51' --append Tags=idioma --actor agent:suporte
 agentrec upsert memoria.rec -s Id=f51 -s Confidence=high --unset Expires --actor agent:suporte

@@ -43,8 +43,10 @@ Uma segunda spec, `listas-e-objetos`, cobre listas declaradas e objetos no JSON.
   registros referenciados pelos registros mostrados entram no resultado: no `json`, cada valor do
   campo vira o objeto do registro referenciado; no `recview` e no `rec`, os registros
   referenciados aparecem depois da tabela principal, uma tabela por tipo, sem repetição.
-- RN-8: Uma referência que não existe continua como o valor original (sem objeto) e não
-  interrompe a consulta. `expand` num campo que não é referência é recusado.
+- RN-8: Uma referência que não existe, ou que aponta para um arquivo que não pode ser lido,
+  continua como o valor original (sem objeto) e não interrompe a consulta. `expand` num campo
+  que não é referência é recusado, e um campo expandido precisa estar em `fields` quando há
+  projeção.
 - RN-9: A expansão é de um nível: as referências dos registros expandidos não são seguidas.
 
 ### Referência entre arquivos
@@ -60,8 +62,9 @@ Uma segunda spec, `listas-e-objetos`, cobre listas declaradas e objetos no JSON.
 ### Chave comparada pelo tipo
 
 - RN-13: Em campo-chave de tipo numérico, valores com a mesma leitura numérica (`01` e `1`,
-  `2.0` e `2`) são a mesma chave: a validação acusa a duplicata, e `upsert` e a verificação de
-  referências comparam pela leitura numérica.
+  `2.0` e `2`) são a mesma chave: a validação acusa a duplicata, e `upsert`, `Supersedes` e a
+  verificação de referências comparam pela leitura numérica. No `group_by`, valores de campo
+  numérico também agrupam pela leitura numérica.
 
 ## Casos de borda e erros
 
@@ -74,6 +77,9 @@ Uma segunda spec, `listas-e-objetos`, cobre listas declaradas e objetos no JSON.
   assim (é o que a referência aponta).
 - `%agentrec_ref` para o próprio arquivo: aceito, equivale a `%type: Campo rec Tipo`.
 - `%agentrec_ref` com caminho absoluto: aceito.
+- `NaN` e infinitos são valores ilegíveis para as métricas (RN-3).
+- `sum` de inteiros é exato (sem passar por ponto flutuante); `sum` de reais é arredondado a
+  10 casas; no `json`, `min`/`max` saem como o valor gravado e toda métrica vazia sai `null`.
 
 ## Critérios de aceite
 
@@ -108,3 +114,34 @@ Uma segunda spec, `listas-e-objetos`, cobre listas declaradas e objetos no JSON.
 ## Perguntas em aberto
 
 Nenhuma.
+
+## Rastreabilidade
+
+| Regra | Critério | Teste |
+|---|---|---|
+| RN-1, RN-4, RN-5 | CA-1 | `internal/ops/aggregate_test.go` › `TestAggregate` (count e avg por Canal) |
+| RN-2 | CA-2 | `TestAggregateErrors` (`sum:Canal`); `internal/cli/cli_test.go` › `TestEndToEnd` (código 1); `TestAggregateReviewFixes` (campo numérico inferido) |
+| RN-3 | CA-3 | `TestAggregate` (registro sem Ficaram); `TestAggregateReviewFixes` (`+Inf` ilegível) |
+| RN-4 | CA-4 | `TestAggregate` (group_by por lista, dois campos de grupo); `TestAggregateReviewFixes` (`01` e `1` no mesmo grupo) |
+| RN-5 | CA-5 | `TestAggregate` (`-avg(Ficaram)` + limit); `TestAggregateReviewFixes` (`-G`) |
+| RN-6 | CA-6 | `TestAggregate` (`1.6667`, métrica vazia); `TestAggregateReviewFixes` (`null`, soma exata, `0.3`) |
+| RN-7 | CA-7, CA-8 | `internal/ops/refs_test.go` › `TestExpand` (json, recview sem repetição, rec); `TestExpandReviewFixes` (auto-referência na mesma tabela, listas no objeto, substituído expandido) |
+| RN-8 | CA-9 | `TestExpand` (referência inexistente como texto, campo comum recusado, arquivo ilegível como texto, projeção) |
+| RN-9 | — | Por construção: `expand` só percorre os registros da tabela principal (`internal/ops/expand.go`); a saída de `TestExpand` mostra os registros expandidos sem segunda expansão. |
+| RN-10, RN-11 | CA-10 | `TestExternalRefsValidate` (erro, aviso com arquivo ausente, tipos, auto-referência em escrita); `TestExpandReviewFixes` (caminho absoluto, symlink); `cli_test.go` › `TestEndToEnd`; `internal/mcp/server_test.go` › `TestExpandAndRefs` |
+| RN-7, RN-10 | CA-11 | `TestExpand` (Origem em `canais.rec`); `TestExpandAndRefs` (MCP) |
+| RN-12 | CA-12 | `refs_test.go` › `TestExternalRefGNU` (roda onde o `recfix` está instalado, como no CI) |
+| RN-13 | CA-13 | `internal/schema/schema_test.go` › `TestKeyNorm`; `ops_test.go` › `TestUpsertEdges`, `TestSupersedesNumericKey` |
+| RN-1 | CA-14 | `internal/mcp/server_test.go` › `TestTools` (aggregate pelo MCP); `cli_test.go` › `TestEndToEnd` (aggregate pela CLI). As duas interfaces chamam `ops.Aggregate`. |
+
+## Limitações conhecidas
+
+- Um erro de referência que já existia num registro bloqueia escritas **nesse** registro, mesmo
+  sem tocar o campo (escritas em outros registros passam). Isso já valia para `%type rec` antes
+  desta spec: a identidade do erro inclui o conteúdo do registro, que muda com a proveniência.
+  Com `%agentrec_ref`, apagar uma chave no outro arquivo trava os registros que a citam até a
+  referência ser corrigida.
+- `%agentrec_ref` pode apontar para qualquer caminho legível, inclusive fora dos arquivos
+  servidos pelo MCP; o caminho é definido por quem escreve o arquivo.
+- O erro de referência num item que não é o primeiro de uma lista aponta a linha do primeiro
+  item (comportamento anterior).

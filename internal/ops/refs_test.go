@@ -2,6 +2,7 @@ package ops
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,7 +155,79 @@ func TestExpand(t *testing.T) { // RN-7 to RN-9
 	mustErr(t, err, "expand needs a reference field; Licao is not one")
 	_, err = Query(d, Request{Expand: []string{"Nope"}}, fileEnv(path))
 	mustErr(t, err, `unknown field "Nope" in expand`)
+	_, err = Query(d, Request{Fields: []string{"Id"}, Expand: []string{"Origem"}}, fileEnv(path))
+	mustErr(t, err, "expand field Origem must also be in fields")
+	// an unreadable file does not stop the query: values stay as text (RN-8)
 	os.Remove(filepath.Join(dir, "canais.rec"))
-	_, err = Query(d, Request{Expand: []string{"Origem"}}, fileEnv(path))
-	mustErr(t, err, "cannot expand Origem")
+	if got := q(Request{Fields: []string{"Id", "Origem"}, Expand: []string{"Origem"}}); got != "Aprendizado[2]{Id|Origem}\na1|orbita\na2|nada\n" {
+		t.Fatalf("missing file: %q", got)
+	}
+}
+
+func TestExpandReviewFixes(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"t.rec": "%rec: T\n%key: Id\n\nId: t1\nCor: a\nCor: b\n\nId: t2\nCor: c\n\nId: t3\nSupersedes: t2\n\n%rec: P\n%key: Id\n%type: A rec T\n%agentrec_ref: B t.rec T\n\nId: p1\nA: t1\nB: t2\n",
+	})
+	path := filepath.Join(dir, "t.rec")
+	d := doc(t, mustRead(t, path))
+	// a self reference through %agentrec_ref is the same table as %type rec,
+	// and a superseded target (t2) is still expanded
+	got, err := Query(d, Request{Type: "P", Expand: []string{"A", "B"}}, fileEnv(path))
+	if err != nil || !strings.Contains(got, "T[2]{Id|Cor}\nt1|a;b\nt2|c\n") || strings.Contains(got, "@") {
+		t.Fatalf("self reference: %q %v", got, err)
+	}
+	// a list of the referenced type is an array in every object
+	got, _ = Query(d, Request{Type: "P", Expand: []string{"A", "B"}, Format: "json"}, fileEnv(path))
+	if !strings.Contains(got, `"Cor": [`+"\n"+`          "c"`) {
+		t.Fatalf("list in expanded object:\n%s", got)
+	}
+	// symlink to the same file: the self reference uses the document being edited
+	link := filepath.Join(dir, "link.rec")
+	if err := os.Symlink(path, link); err == nil {
+		if _, err := Insert(d, Request{Type: "P", Record: map[string]any{"Id": "p2"}}, fileEnv(link)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Insert(d, Request{Type: "T", Record: map[string]any{"Id": "t9"}}, fileEnv(link)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Insert(d, Request{Type: "P", Record: map[string]any{"Id": "p3", "B": "t9"}}, fileEnv(link)); err != nil {
+			t.Fatalf("self reference through a symlink: %v", err)
+		}
+	}
+	// absolute path in %agentrec_ref
+	abs := "%rec: X\n%key: Id\n%agentrec_ref: R " + path + " T\n\nId: x1\nR: t1\n\nId: x2\nR: nope\n"
+	if rep, _ := Validate(doc(t, abs), fileEnv(filepath.Join(t.TempDir(), "x.rec"))); !strings.Contains(rep, `T "nope" does not exist`) || strings.Count(rep, "does not exist") != 1 {
+		t.Fatalf("absolute path:\n%s", rep)
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestExternalRefGNU (consultas-e-referencias CA-12, RN-12): a file with
+// %agentrec_ref, written through agentrec, is accepted by GNU recfix.
+func TestExternalRefGNU(t *testing.T) {
+	recfix, err := exec.LookPath("recfix")
+	if err != nil {
+		t.Skip("recfix not installed")
+	}
+	dir := writeFiles(t, map[string]string{
+		"canais.rec":   "%rec: Canal\n%key: Id\n\nId: orbita\n",
+		"leituras.rec": "%rec: Leitura\n%key: Id\n\nId: C7\n\nId: C5\n",
+	})
+	path := filepath.Join(dir, "aprendizados.rec")
+	d := doc(t, strings.Replace(learnings, "Origem: nada", "Origem: orbita", 1))
+	if _, err := Insert(d, Request{Record: map[string]any{"Id": "a3", "Origem": "orbita", "Testes": []any{"C5"}}}, fileEnv(path)); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(path, d.Bytes(), 0o644)
+	if out, err := exec.Command(recfix, path).CombinedOutput(); err != nil {
+		t.Fatalf("recfix rejected:\n%s\n%s", out, d.Bytes())
+	}
 }

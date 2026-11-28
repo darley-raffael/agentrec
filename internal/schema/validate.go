@@ -243,13 +243,14 @@ func validateSupersedes(s *Schema, set *rec.RecordSet, keys map[string]bool,
 			continue
 		}
 		k, _ := r.Get(s.Key)
+		k = s.KeyNorm(k)
 		byKey[k] = r
 		for _, target := range targets {
-			if !keys[target] {
+			if !keys[s.KeyNorm(target)] {
 				add(r, field, "supersedes", fmt.Sprintf("superseded record %q does not exist", target), false)
 				continue
 			}
-			next[k] = append(next[k], target)
+			next[k] = append(next[k], s.KeyNorm(target))
 		}
 	}
 	// cycle detection (DFS with colors), reported once per cycle entry point

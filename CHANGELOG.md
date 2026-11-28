@@ -6,6 +6,20 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+### Adicionado
+
+- Operação `aggregate` (CLI e MCP): `count`, `sum`, `avg`, `min` e `max` sobre os registros
+  filtrados, com `group_by`, `sort` por coluna do resultado e `limit`.
+- Descritor `%agentrec_ref: Campo arquivo.rec [Tipo]`: referência à chave de um tipo em outro
+  arquivo, conferida pelo `validate` e pelas escritas.
+- `query --expand` (MCP: `expand`): traz os registros referenciados por campos `rec` ou
+  `%agentrec_ref`.
+
+### Corrigido
+
+- Chave de tipo numérico comparada pelo valor: `01` e `1` passam a ser a mesma chave na
+  validação, no `upsert` e nas referências.
+
 ## [0.1.0] - 2026-11-28
 
 Primeira versão.

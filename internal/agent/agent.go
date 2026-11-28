@@ -43,7 +43,7 @@ func Superseded(s *schema.Schema, recs []*rec.Block) map[string]bool {
 	}
 	for _, r := range recs {
 		for _, v := range r.GetAll(s.Agent.Supersedes) {
-			out[v] = true
+			out[s.KeyNorm(v)] = true
 		}
 	}
 	return out
@@ -67,7 +67,7 @@ func Active(s *schema.Schema, recs []*rec.Block, now time.Time, inclExpired, inc
 		if !inclExpired && Expired(s, r, now) {
 			continue
 		}
-		if k, ok := r.Get(s.Key); ok && s.Key != "" && sup[k] {
+		if k, ok := r.Get(s.Key); ok && s.Key != "" && sup[s.KeyNorm(k)] {
 			continue
 		}
 		out = append(out, r)

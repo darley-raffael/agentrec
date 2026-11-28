@@ -5,9 +5,8 @@
 > [consultas-e-referencias.plan.md](consultas-e-referencias.plan.md).
 
 ## Onde parei
-- Última tarefa concluída: nenhuma.
-- Próxima ação: tarefa 1.
-- Em aberto: nada.
+- Última tarefa concluída: 10 (spec fechada e arquivada).
+- Próxima ação: spec `listas-e-objetos`.
 
 ## Tarefas
 
@@ -36,8 +35,8 @@
   - Verificação: passos de ponta a ponta.
 
 ### Etapa 4 — fechamento (commit)
-- [ ] 8. Docs (`formato.md`, `operacoes.md`, `index.md`) e `CHANGELOG` (Não lançado)
+- [x] 8. Docs (`formato.md`, `operacoes.md`, `index.md`) e `CHANGELOG` (Não lançado)
   - Verificação: exemplos rodados à mão.
-- [ ] 9. CA-12: arquivo com `%agentrec_ref` passa no `recfix`
+- [x] 9. CA-12: arquivo com `%agentrec_ref` passa no `recfix`
   - Verificação: teste GNU (roda onde o recutils está instalado, como no CI).
-- [ ] 10. Revisão independente contra a spec, correções, rastreabilidade e arquivamento.
+- [x] 10. Revisão independente contra a spec, correções, rastreabilidade e arquivamento.

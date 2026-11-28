@@ -472,3 +472,16 @@ func TestUpsertEdges(t *testing.T) {
 		t.Fatalf("superseded: %q %v", out, err)
 	}
 }
+
+func TestSupersedesNumericKey(t *testing.T) { // consultas-e-referencias RN-13 + supersedes
+	d := doc(t, "%rec: F\n%key: Id\n%type: Id int\n\nId: 01\nT: old\n\nId: 2\nSupersedes: 01\n")
+	if rep, ok := Validate(d, Env{}); !ok {
+		t.Fatalf("supersedes 01 must resolve:\n%s", rep)
+	}
+	if out, _ := Query(d, Request{Fields: []string{"Id"}}, env()); out != "F[1]{Id}\n2\n" {
+		t.Fatalf("01 must be hidden: %q", out)
+	}
+	if _, err := Insert(d, Request{Record: map[string]any{"Id": "3", "Supersedes": "1"}}, env()); err != nil {
+		t.Fatal(err)
+	}
+}

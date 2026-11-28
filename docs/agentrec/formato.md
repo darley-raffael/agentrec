@@ -39,7 +39,7 @@ não tocados (por exemplo, editados à mão) não bloqueiam escritas em outros r
 | Descritor | O que o agentrec faz |
 |---|---|
 | `%rec` | Nome do tipo. Registros antes de qualquer `%rec` formam o tipo `(untyped records)`. |
-| `%key` | Campo-chave: obrigatório, único entre registros, no máximo uma vez por registro. |
+| `%key` | Campo-chave: obrigatório, único entre registros, no máximo uma vez por registro. Em chave de tipo `int`, `real` ou `range`, a comparação é pelo valor numérico: `01` e `1` são a mesma chave. |
 | `%mandatory` | Campos obrigatórios. |
 | `%prohibit` | Campos proibidos. |
 | `%allowed` | Lista dos **campos** permitidos no tipo (não de valores). |
@@ -51,6 +51,7 @@ não tocados (por exemplo, editados à mão) não bloqueiam escritas em outros r
 | `%sort` | Ordem padrão dos resultados de `query`. O arquivo **não** é reordenado. |
 | `%doc` | Descrição do tipo, mostrada no `describe`. |
 | `%constraint`, `%confidential` | Preservados, mas não aplicados (aparecem como "not enforced" no `describe`). |
+| `%agentrec_ref` | Referência à chave de um tipo em outro arquivo (ver [Recursos para agentes](recursos-de-agente.md#referências-entre-arquivos)). |
 | `%agentrec_*` | Recursos para agentes (ver [Recursos para agentes](recursos-de-agente.md)). |
 
 Diferenças assumidas em relação ao GNU:
