@@ -51,6 +51,9 @@ não tocados (por exemplo, editados à mão) não bloqueiam escritas em outros r
 | `%sort` | Ordem padrão dos resultados de `query`. O arquivo **não** é reordenado. |
 | `%doc` | Descrição do tipo, mostrada no `describe`. |
 | `%constraint`, `%confidential` | Preservados, mas não aplicados (aparecem como "not enforced" no `describe`). |
+| `%agentrec_list` | Declara que um campo é lista; com separador, grava a lista numa linha só (ver abaixo). |
+| `%agentrec_type` | Tipo dos itens de uma lista numa linha, com a sintaxe de `%type` (ver abaixo). |
+| `%agentrec_nested` | Agrupa campos `Prefixo_x` num objeto na saída JSON (ver abaixo). |
 | `%agentrec_ref` | Referência à chave de um tipo em outro arquivo (ver [Recursos para agentes](recursos-de-agente.md#referências-entre-arquivos)). |
 | `%agentrec_*` | Recursos para agentes (ver [Recursos para agentes](recursos-de-agente.md)). |
 
@@ -70,10 +73,44 @@ descritores ou nos dados; um campo novo precisa ser declarado primeiro no `%rec`
 com `%type` ou `%allowed`. Isso evita erros de digitação do agente. Arquivos sem descritor, e
 tipos recém-declarados ainda sem registros, aceitam qualquer campo.
 
+## Listas
+
+Por padrão, uma lista é um campo repetido, uma linha por item. O descritor `%agentrec_list`
+declara a lista no esquema:
+
+```rec
+%rec: Fato
+%agentrec_list: Fontes
+%agentrec_list: Tags ,
+
+Id: f1
+Fontes: reunião de 12/11
+Tags: infra, dados, decisão
+```
+
+- `%agentrec_list: Fontes` (sem separador): continua um item por linha, mas o JSON sempre devolve
+  array, mesmo com um item só, e o `describe` mostra o campo como lista.
+- `%agentrec_list: Tags ,` (com separador): a lista é gravada numa linha só. Filtros, tipos e
+  `enum` (por item), `append`, `aggregate` e `expand` veem os itens. `Tags:` vazio é uma lista
+  vazia (`[]` no JSON, casa com `present`), diferente de campo ausente.
+- Um item que contém o separador é recusado. Linhas repetidas à mão são lidas juntas e viram uma
+  linha só na próxima escrita do campo; registros não alterados não são reformatados.
+- Para o GNU recutils, a lista numa linha é um texto comum. Por isso o tipo dos itens não vai em
+  `%type` (o GNU conferiria a linha inteira e recusaria o arquivo), e sim em
+  `%agentrec_type: Tags enum infra dados decisão`, que só o agentrec lê. Um `%type` diferente de
+  `line` numa lista numa linha é erro de esquema.
+- Com separador de vários caracteres (`%agentrec_list: Notas ::`), um item que começa ou termina
+  com parte do separador é recusado. Itens vazios não são gravados.
+
 ## Dados aninhados
 
 O formato é plano. Objetos aninhados enviados pelo MCP ou pela CLI (`--json`) são achatados em
 `Pai_filho`, por exemplo `Opcoes.timeout_ms` vira `Opcoes_timeout_ms`.
+
+Com `%agentrec_nested: Opcoes`, a saída `json` reconstrói o objeto: `Opcoes_timeout_ms: 30` sai
+como `"Opcoes": {"timeout_ms": "30"}`. Declarar também `Opcoes_rede` gera objeto dentro de
+objeto. Filtros, `fields`, `sort` e escritas continuam com os nomes achatados
+(`-w 'Opcoes_timeout_ms > 10'`).
 
 Listas são campos repetidos e só guardam valores simples (texto, número, booleano). Uma
 lista dentro de lista, ou uma lista de objetos, é recusada com erro; para isso, use outro tipo

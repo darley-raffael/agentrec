@@ -331,7 +331,7 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 				continue
 			}
 			s.Size = &SizeRule{Op: op, N: n}
-		case "%type":
+		case "%type", "%agentrec_type":
 			typeDecls = append(typeDecls, f)
 		default:
 			if strings.HasPrefix(f.Name, "%agentrec_") {
@@ -341,6 +341,16 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 			}
 		}
 	}
+	gnuTyped := map[string]string{} // fields typed with %type, which GNU checks on the whole line
+	defer func() {
+		// listas-e-objetos RN-10: GNU recutils checks %type against the whole
+		// line, so a one-line list can only carry an item type agentrec reads
+		for name, kind := range gnuTyped {
+			if s.Lists[name] != "" && kind != "line" {
+				s.issue("%type", name, fmt.Sprintf("%s is a one-line list: GNU recutils would check %%type against the whole line; declare the item type with '%%agentrec_type: %s ...' instead", name, name), false)
+			}
+		}
+	}()
 	for _, f := range typeDecls {
 		v := strings.TrimSpace(f.Value)
 		sp := strings.IndexAny(v, " \t")
@@ -356,6 +366,9 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 			}
 			s.Types[name] = t
 			declare(name)
+			if f.Name == "%type" {
+				gnuTyped[name] = t.Kind
+			}
 			if t.Kind == "regexp" && t.Re == nil {
 				s.issue("%type", name, fmt.Sprintf("pattern /%s/ is not supported by agentrec and will not be checked", t.ReSrc), true)
 			}
@@ -380,12 +393,17 @@ func (s *Schema) agentDescriptor(name, v string) {
 	}
 	switch name {
 	case "%agentrec_list":
-		field, sep, _ := strings.Cut(v, " ")
-		if !rec.ValidFieldName(field) {
+		parts := strings.Fields(v)
+		if len(parts) == 0 || !rec.ValidFieldName(parts[0]) {
 			s.issue(name, "", "%agentrec_list needs a field and optionally a separator, e.g. '%agentrec_list: Tags ,'", false)
 			return
 		}
-		s.Lists[field] = strings.TrimSpace(sep)
+		field := parts[0]
+		sep := strings.TrimSpace(strings.TrimPrefix(v, field))
+		if old, dup := s.Lists[field]; dup && old != sep {
+			s.issue(name, field, fmt.Sprintf("%s is declared twice with different separators; the last one (%q) is used", field, sep), true)
+		}
+		s.Lists[field] = sep
 		s.declared[field] = true
 		return
 	case "%agentrec_nested":

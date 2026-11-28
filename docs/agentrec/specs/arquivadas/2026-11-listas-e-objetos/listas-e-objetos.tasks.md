@@ -5,9 +5,8 @@
 > [listas-e-objetos.plan.md](listas-e-objetos.plan.md).
 
 ## Onde parei
-- Última tarefa concluída: nenhuma.
-- Próxima ação: tarefa 1.
-- Em aberto: nada.
+- Última tarefa concluída: 8 (spec fechada e arquivada).
+- Próxima ação: revisão do usuário; push e tag v0.2.0.
 
 ## Tarefas
 
@@ -30,6 +29,6 @@
   - Verificação: CA-7, CA-8.
 
 ### Etapa 3 — fechamento (commit)
-- [ ] 6. Docs (`formato.md`, `operacoes.md`, `recursos-de-agente.md`) e `CHANGELOG`
-- [ ] 7. CA-9: `recfix` aceita o arquivo
-- [ ] 8. Revisão independente, correções, rastreabilidade e arquivamento
+- [x] 6. Docs (`formato.md`, `operacoes.md`, `recursos-de-agente.md`) e `CHANGELOG`
+- [x] 7. CA-9: `recfix` aceita o arquivo
+- [x] 8. Revisão independente, correções, rastreabilidade e arquivamento

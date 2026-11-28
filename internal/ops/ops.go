@@ -488,6 +488,7 @@ func insert(d *rec.Document, req Request, env Env) (string, error) {
 		}
 		vals, err := values(k, fields[k])
 		if err == nil {
+			vals = t.dropBlank(k, vals)
 			_, err = t.encode(k, vals) // separator first: clearer than a type error
 		}
 		if err == nil {
@@ -564,6 +565,7 @@ func (t *target) encode(field string, items []string) ([]string, error) {
 	if sep == "" || items == nil {
 		return items, nil
 	}
+	var keep []string
 	for _, it := range items {
 		if strings.Contains(it, sep) {
 			return nil, userErr("field %s: item %q contains the list separator %q; items of this list cannot contain it", field, it, sep)
@@ -571,8 +573,35 @@ func (t *target) encode(field string, items []string) ([]string, error) {
 		if strings.Contains(it, "\n") {
 			return nil, userErr("field %s: item %q has a line break; items of a one-line list must fit on one line", field, it)
 		}
+		for i := 1; i < len(sep); i++ { // with a multi-character separator, an edge of an item could merge with it
+			if strings.HasSuffix(it, sep[:i]) || strings.HasPrefix(it, sep[len(sep)-i:]) {
+				return nil, userErr("field %s: item %q cannot be written with the separator %q without changing it (it starts or ends with part of the separator)", field, it, sep)
+			}
+		}
+		if strings.TrimSpace(it) != "" { // empty items are not kept (they would read back as nothing)
+			keep = append(keep, strings.TrimSpace(it))
+		}
 	}
-	return []string{strings.Join(items, sep+" ")}, nil
+	line := strings.Join(keep, sep+" ")
+	if got := schema.SplitList(line, sep); !slices.Equal(got, keep) {
+		return nil, userErr("field %s: items %q cannot be written with the separator %q without changing them (an item starts or ends with part of it)", field, keep, sep)
+	}
+	return []string{line}, nil
+}
+
+// dropBlank removes empty items of a one-line list (they would read back as
+// nothing); nil stays nil.
+func (t *target) dropBlank(field string, items []string) []string {
+	if t.sc.Lists[field] == "" || items == nil {
+		return items
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		if strings.TrimSpace(it) != "" {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // change is a converted set or append for one field.
@@ -590,10 +619,14 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 		}
 		vals, err := values(k, set[k])
 		if err == nil {
+			vals = t.dropBlank(k, vals)
 			_, err = t.encode(k, vals) // separator first: clearer than a type error
 		}
 		if err == nil {
 			vals, err = t.convertAll(k, vals)
+		}
+		if err == nil {
+			_, err = t.encode(k, vals) // conversion may change items (e.g. bool 1 -> true)
 		}
 		if err != nil {
 			return nil, nil, err
@@ -606,10 +639,14 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 		}
 		vals, err := values(k, app[k])
 		if err == nil {
+			vals = t.dropBlank(k, vals)
 			_, err = t.encode(k, vals) // separator first: clearer than a type error
 		}
 		if err == nil {
 			vals, err = t.convertAll(k, vals)
+		}
+		if err == nil {
+			_, err = t.encode(k, vals)
 		}
 		if err != nil {
 			return nil, nil, err
@@ -622,22 +659,30 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 	return sets, apps, nil
 }
 
-// applyChanges applies prepared changes to one record and stamps it.
-func (t *target) applyChanges(r *rec.Block, sets, apps []change, actor string, now time.Time) {
+// applyChanges applies prepared changes to one record and stamps it. Writes
+// run on a copy of the document, so an error leaves the file untouched.
+func (t *target) applyChanges(r *rec.Block, sets, apps []change, actor string, now time.Time) error {
 	tail := t.sc.Agent.Provenance()
 	for _, c := range sets {
-		enc, _ := t.encode(c.field, c.vals) // checked in prepareChanges
+		enc, err := t.encode(c.field, c.vals)
+		if err != nil {
+			return err
+		}
 		r.Set(c.field, enc, tail)
 	}
 	for _, c := range apps {
 		if t.sc.Lists[c.field] != "" { // one-line list: rewrite the line (D-3)
-			enc, _ := t.encode(c.field, append(t.sc.Values(r, c.field), c.vals...))
+			enc, err := t.encode(c.field, append(t.sc.Values(r, c.field), c.vals...))
+			if err != nil {
+				return userErr("record %s: %s", schema.RecordLabel(t.sc, r), err)
+			}
 			r.Set(c.field, enc, tail)
 			continue
 		}
 		r.Append(c.field, c.vals, tail)
 	}
 	agent.Stamp(t.sc, r, actor, now, false)
+	return nil
 }
 
 func update(d *rec.Document, req Request, env Env) (string, error) {
@@ -671,7 +716,9 @@ func update(d *rec.Document, req Request, env Env) (string, error) {
 	hint := t.hiddenHint(req, env, len(recs))
 	now := env.now()
 	for _, r := range recs {
-		t.applyChanges(r, sets, apps, env.Actor, now)
+		if err := t.applyChanges(r, sets, apps, env.Actor, now); err != nil {
+			return "", err
+		}
 	}
 	if len(recs) > 0 {
 		t.ensureAllowed()
@@ -742,7 +789,9 @@ func upsert(d *rec.Document, req Request, env Env) (string, error) {
 	}
 	now := env.now()
 	hidden := !slices.Contains(agent.Active(t.sc, t.set.Records, now, false, false), found)
-	t.applyChanges(found, sets, nil, env.Actor, now)
+	if err := t.applyChanges(found, sets, nil, env.Actor, now); err != nil {
+		return "", err
+	}
 	t.ensureAllowed()
 	out := "updated " + key
 	if hidden {

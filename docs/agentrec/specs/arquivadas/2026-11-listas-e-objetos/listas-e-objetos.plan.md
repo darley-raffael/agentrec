@@ -42,6 +42,17 @@
 - D-5: Validação por item: no estilo numa linha, `%type`, enum e referências conferem cada item;
   a linha do erro é a da linha do campo.
 
+- D-6: Correções da revisão contra a spec (2026-11-28).
+  - `%agentrec_type` para o tipo dos itens de lista numa linha (RN-10): o `recfix` recusava
+    `Tags: a, b` com `%type: Tags enum ...`, quebrando a RN-9. `%type` (exceto `line`) numa lista
+    numa linha virou erro de esquema.
+  - `applyChanges` passou a devolver erro: um `append` numa lista com item de várias linhas
+    apagava o campo, porque o erro do codificador era ignorado.
+  - O codificador recusa itens que encostam no separador de vários caracteres e confere que a
+    linha é lida de volta igual; itens vazios são descartados antes da conversão de tipo.
+  - Declaração do separador com `strings.Fields` (aceita tab) e aviso para declaração dupla.
+  - `%agentrec_nested` sem campos `Prefixo_x` no registro não tem efeito.
+
 ## Riscos
 
 - **Troca dos 19 pontos de leitura:** feita primeiro e sozinha, com a suíte como rede.

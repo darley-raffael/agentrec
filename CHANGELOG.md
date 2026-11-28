@@ -14,6 +14,11 @@ Todas as mudanças relevantes do agentrec. O formato segue
   arquivo, conferida pelo `validate` e pelas escritas.
 - `query --expand` (MCP: `expand`): traz os registros referenciados por campos `rec` ou
   `%agentrec_ref`.
+- Descritor `%agentrec_list`: declara listas (JSON sempre array) e, com separador, grava a lista
+  numa linha só (`Tags: a, b`), com lista vazia distinta de campo ausente; o tipo dos itens
+  dessa lista vai em `%agentrec_type`.
+- Descritor `%agentrec_nested`: reconstrói objetos (`Opcoes_x` → `"Opcoes": {"x": ...}`) na
+  saída JSON.
 
 ### Corrigido
 

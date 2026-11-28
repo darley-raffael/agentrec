@@ -119,6 +119,32 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("%v: code %d (want %d)\nstdout: %s\nstderr: %s\nwant: %q", s.args, r.code, s.code, r.out, r.err, s.out)
 		}
 	}
+	// listas-e-objetos: empty list vs removed field through the CLI
+	fl := filepath.Join(t.TempDir(), "l.rec")
+	_ = os.WriteFile(fl, []byte("%rec: N\n%key: Id\n%agentrec_list: Tags ,\n\nId: 1\nTags: a, b\n"), 0o644)
+	for _, step := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"upsert", fl, "-s", "Id=1", "-s", "Tags="}, "Id: 1\nTags:"},
+		{[]string{"upsert", fl, "--json", `{"Id":"1","Tags":["c","d"]}`}, "Id: 1\nTags: c, d\n"},
+		{[]string{"upsert", fl, "--json", `{"Id":"1","Tags":[]}`}, "Id: 1\nTags:"},
+		{[]string{"update", fl, "-w", "Id = 1", "--append", "Tags=e"}, "Id: 1\nTags: e\n"},
+	} {
+		if r := run(t, actor, step.args...); r.code != 0 {
+			t.Fatalf("%v: %+v", step.args, r)
+		}
+		if data, _ := os.ReadFile(fl); !strings.Contains(string(data), step.want) {
+			t.Fatalf("%v:\n%s", step.args, data)
+		}
+	}
+	if r := run(t, actor, "upsert", fl, "-s", "Id=1", "--unset", "Tags"); r.code != 0 {
+		t.Fatal(r)
+	}
+	if data, _ := os.ReadFile(fl); strings.Contains(string(data), "Tags:") && strings.Count(string(data), "Tags") > 1 {
+		t.Fatalf("--unset must remove the field:\n%s", data)
+	}
+
 	// consultas-e-referencias CA-10/CA-11 through the CLI: paths are relative to the file
 	dir := t.TempDir()
 	ar, cr := filepath.Join(dir, "a.rec"), filepath.Join(dir, "c.rec")

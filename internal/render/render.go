@@ -186,6 +186,13 @@ func nest(m map[string]any, prefixes []string) map[string]any {
 	ps := append([]string{}, prefixes...)
 	sort.Slice(ps, func(i, j int) bool { return len(ps[i]) > len(ps[j]) }) // inner first
 	for _, p := range ps {
+		has := false // a prefix with no Prefix_x field has no effect
+		for k := range m {
+			has = has || strings.HasPrefix(k, p+"_")
+		}
+		if !has {
+			continue
+		}
 		obj := map[string]any{}
 		for k, v := range m {
 			switch {

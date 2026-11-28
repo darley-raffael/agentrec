@@ -42,5 +42,7 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
   projeto real: [`specs/arquivadas/2026-11-operadores-e-upsert`](specs/arquivadas/2026-11-operadores-e-upsert/operadores-e-upsert.spec.md).
 - Agregações, referências entre arquivos e `expand`:
   [`specs/arquivadas/2026-11-consultas-e-referencias`](specs/arquivadas/2026-11-consultas-e-referencias/consultas-e-referencias.spec.md).
+- Listas declaradas e objetos no JSON:
+  [`specs/arquivadas/2026-11-listas-e-objetos`](specs/arquivadas/2026-11-listas-e-objetos/listas-e-objetos.spec.md).
   Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
   serem fechadas.
