@@ -71,10 +71,10 @@ func fileArg(cmd *cobra.Command, args []string) error {
 }
 
 type opts struct {
-	typ, fields, sortBy, format, actor, jsonRec, groupBy string
-	limit                                                int
-	inclExp, inclSup, upsert                             bool
-	where, setRec, setF, appendF, unset, metrics         []string
+	typ, fields, sortBy, format, actor, jsonRec, groupBy, expand string
+	limit                                                        int
+	inclExp, inclSup, upsert                                     bool
+	where, setRec, setF, appendF, unset, metrics                 []string
 }
 
 func addTypeFlag(c *cobra.Command, o *opts) {
@@ -104,6 +104,7 @@ func (o *opts) request() (ops.Request, error) {
 	}
 	req.Fields = splitFields(o.fields)
 	req.GroupBy = splitFields(o.groupBy)
+	req.Expand = splitFields(o.expand)
 	req.Metrics = o.metrics
 	var err error
 	if req.Set, err = assignments(o.setF); err != nil {
@@ -150,12 +151,12 @@ func splitFields(s string) []string {
 	return out
 }
 
-func (o *opts) env() ops.Env {
+func (o *opts) env(path string) ops.Env {
 	actor := o.actor
 	if actor == "" {
 		actor = os.Getenv("AGENTREC_ACTOR")
 	}
-	return ops.Env{Actor: actor}
+	return ops.Env{Actor: actor, Path: path, Load: store.Read}
 }
 
 func readCmd(use, short, long string, o *opts, fn func(*rec.Document, ops.Request, ops.Env) (string, error)) *cobra.Command {
@@ -170,7 +171,7 @@ func readCmd(use, short, long string, o *opts, fn func(*rec.Document, ops.Reques
 			if err != nil {
 				return err
 			}
-			out, err := fn(d, req, o.env())
+			out, err := fn(d, req, o.env(args[0]))
 			if err != nil {
 				return err
 			}
@@ -188,7 +189,7 @@ func writeCmd(use, short, long string, create bool, o *opts, fn func(*rec.Docume
 			if err != nil {
 				return err
 			}
-			env := o.env()
+			env := o.env(args[0])
 			out, err := store.Write(args[0], create, store.Options{}, func(d *rec.Document) (string, error) { return fn(d, req, env) })
 			if err != nil {
 				return err
@@ -223,6 +224,7 @@ func newRoot() *cobra.Command {
 	query.Flags().StringVar(&o.sortBy, "sort", "", "sort field; -FIELD for descending")
 	query.Flags().IntVar(&o.limit, "limit", 0, fmt.Sprintf("maximum records (default %d)", ops.DefaultLimit))
 	query.Flags().StringVar(&o.format, "format", "", "recview (default), rec or json")
+	query.Flags().StringVar(&o.expand, "expand", "", "comma-separated reference fields whose records are included")
 
 	count := readCmd("count FILE", "Count records matching conditions", condHelp, &o, ops.Count)
 	addTypeFlag(count, &o)
@@ -276,7 +278,7 @@ func newRoot() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rep, ok := ops.Validate(d)
+			rep, ok := ops.Validate(d, o.env(args[0]))
 			fmt.Fprint(cmd.OutOrStdout(), rep)
 			if !ok {
 				return exitCode(ops.CodeUser)

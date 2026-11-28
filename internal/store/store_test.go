@@ -130,7 +130,7 @@ func TestConcurrentInserts(t *testing.T) { // CA-18 (in-process; the CLI test us
 	if n := len(d.Sets()[0].Records); n != 20 {
 		t.Fatalf("got %d records", n)
 	}
-	if rep, ok := ops.Validate(d); !ok {
+	if rep, ok := ops.Validate(d, ops.Env{}); !ok {
 		t.Fatal(rep)
 	}
 }

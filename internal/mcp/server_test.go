@@ -176,6 +176,23 @@ func stripTimes(s string) string {
 	return strings.Join(out, "\n")
 }
 
+func TestExpandAndRefs(t *testing.T) { // consultas-e-referencias CA-10, CA-11 via MCP
+	dir := t.TempDir()
+	a, c := filepath.Join(dir, "a.rec"), filepath.Join(dir, "c.rec")
+	_ = os.WriteFile(a, []byte("%rec: A\n%key: Id\n%agentrec_ref: Canal c.rec\n\nId: a1\nCanal: x\n"), 0o644)
+	_ = os.WriteFile(c, []byte("%rec: Canal\n%key: Id\n\nId: x\nNome: Xis\n"), 0o644)
+	cs := connect(t, a)
+	if out, isErr := call(t, cs, "query", map[string]any{"expand": []any{"Canal"}, "format": "json"}); isErr || !strings.Contains(out, `"Nome": "Xis"`) {
+		t.Fatalf("expand: %s", out)
+	}
+	if out, isErr := call(t, cs, "insert", map[string]any{"record": map[string]any{"Id": "a2", "Canal": "y"}}); !isErr || !strings.Contains(out, `Canal "y" does not exist in c.rec`) {
+		t.Fatalf("external reference must be validated on writes: %s", out)
+	}
+	if out, _ := call(t, cs, "validate", nil); !strings.Contains(out, "0 errors, 0 warnings") {
+		t.Fatalf("validate with file context: %s", out)
+	}
+}
+
 func TestSeveralFiles(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a.rec"), filepath.Join(dir, "b.rec")

@@ -46,6 +46,11 @@ const DefaultLimit = 100
 type Env struct {
 	Now   func() time.Time
 	Actor string
+	// Path is the file being processed; references in %agentrec_ref are
+	// relative to its directory. Load reads another file (nil: references to
+	// other files are not checked nor expanded).
+	Path string
+	Load func(path string) (*rec.Document, error)
 }
 
 func (e Env) now() time.Time {
@@ -68,6 +73,7 @@ type Request struct {
 	Record            map[string]any
 	Set               map[string]any
 	Append            map[string]any
+	Expand            []string // query: reference fields whose records are included
 	GroupBy           []string // aggregate
 	Metrics           []string // aggregate: "count", "sum:F", "avg:F", "min:F", "max:F"
 }
@@ -188,6 +194,11 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 	}
 	tbl := render.Table{Type: t.set.Name, Total: total, Records: recs, Fields: req.Fields,
 		IsList: func(f string) bool { fi := t.sc.Field(f); return fi != nil && fi.Multi }}
+	if len(req.Expand) > 0 {
+		if err := t.expand(d, &tbl, req.Expand, env); err != nil {
+			return "", err
+		}
+	}
 	switch req.Format {
 	case "", "recview":
 		return render.Recview(tbl), nil
@@ -214,9 +225,9 @@ func Count(d *rec.Document, req Request, env Env) (string, error) {
 
 // ---------- writes ----------
 
-func errorIdents(d *rec.Document) map[string]bool {
+func errorIdents(d *rec.Document, env Env) map[string]bool {
 	out := map[string]bool{}
-	for _, i := range schema.Validate(d).Errors() {
+	for _, i := range schema.ValidateWith(d, env.resolver(d)).Errors() {
 		out[i.Identity()] = true
 	}
 	return out
@@ -227,12 +238,12 @@ func errorIdents(d *rec.Document) map[string]bool {
 // Errors that already existed in untouched records (e.g. hand edits) do not
 // block the write. The original is only validated when the copy has errors,
 // so the common case costs a single validation.
-func checkNoNewErrors(orig, edited *rec.Document) error {
-	errs := schema.Validate(edited).Errors()
+func checkNoNewErrors(orig, edited *rec.Document, env Env) error {
+	errs := schema.ValidateWith(edited, env.resolver(edited)).Errors()
 	if len(errs) == 0 {
 		return nil
 	}
-	before := errorIdents(orig)
+	before := errorIdents(orig, env)
 	var msgs []string
 	for _, i := range errs {
 		if !before[i.Identity()] {
@@ -720,8 +731,8 @@ func deleteRecords(d *rec.Document, req Request, env Env) (string, error) {
 
 // Validate checks the whole document (RN-8). ok is false when there are
 // errors (warnings alone keep ok true).
-func Validate(d *rec.Document) (report string, ok bool) {
-	res := schema.Validate(d)
+func Validate(d *rec.Document, env Env) (report string, ok bool) {
+	res := schema.ValidateWith(d, env.resolver(d))
 	n := 0
 	for _, s := range res.Sets {
 		n += len(s.Records)
@@ -749,7 +760,7 @@ func atomically(d *rec.Document, fn func(*rec.Document, Request, Env) (string, e
 	if err != nil {
 		return "", err
 	}
-	if err := checkNoNewErrors(d, c); err != nil {
+	if err := checkNoNewErrors(d, c, env); err != nil {
 		return "", err
 	}
 	*d = *c

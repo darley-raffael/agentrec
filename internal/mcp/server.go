@@ -39,6 +39,7 @@ type queryIn struct {
 	Limit   int          `json:"limit,omitempty" jsonschema:"max records (default 100)"`
 	Include []string     `json:"include,omitempty"`
 	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
+	Expand  []string     `json:"expand,omitempty" jsonschema:"reference fields whose records are included (json: objects in place)"`
 }
 
 type aggregateIn struct {
@@ -183,7 +184,7 @@ func result(out string, err error) (*sdk.CallToolResult, any, error) {
 	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: out}}}, nil, nil
 }
 
-func (s *server) read(name string, fn func(*rec.Document) (string, error)) (string, error) {
+func (s *server) read(name string, fn func(*rec.Document, ops.Env) (string, error)) (string, error) {
 	path, err := s.file(name)
 	if err != nil {
 		return "", err
@@ -192,15 +193,16 @@ func (s *server) read(name string, fn func(*rec.Document) (string, error)) (stri
 	if err != nil {
 		return "", err
 	}
-	return fn(d)
+	return fn(d, ops.Env{Path: path, Load: store.Read})
 }
 
-func (s *server) write(name string, create bool, fn func(*rec.Document) (string, error)) (string, error) {
+func (s *server) write(name string, create bool, actor string, fn func(*rec.Document, ops.Env) (string, error)) (string, error) {
 	path, err := s.file(name)
 	if err != nil {
 		return "", err
 	}
-	return store.Write(path, create, store.Options{}, fn)
+	env := ops.Env{Actor: actor, Path: path, Load: store.Read}
+	return store.Write(path, create, store.Options{}, func(d *rec.Document) (string, error) { return fn(d, env) })
 }
 
 // NewServer builds the MCP server for the given files.
@@ -211,57 +213,54 @@ func NewServer(files []string, version string) *sdk.Server {
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "describe", InputSchema: inputSchema[describeIn](single), Description: "Schema of the data: types, fields, required fields, allowed values. Call it first."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in describeIn) (*sdk.CallToolResult, any, error) {
-			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Describe(d), nil }))
+			return result(s.read(in.File, func(d *rec.Document, _ ops.Env) (string, error) { return ops.Describe(d), nil }))
 		})
-	sdk.AddTool(srv, &sdk.Tool{Name: "query", InputSchema: inputSchema[queryIn](single), Description: "List records matching where. Output: Type[shown/total]{f1|f2...}, then one row per record; '|' separates fields, ';' list values, empty = missing."},
+	sdk.AddTool(srv, &sdk.Tool{Name: "query", InputSchema: inputSchema[queryIn](single), Description: "List records matching where. Output: Type[shown/total]{f1|f2...}, then one row per record; '|' separates fields, ';' list values, empty = missing. expand adds the records that reference fields point to."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in queryIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, Fields: in.Fields, Sort: in.Sort, Limit: in.Limit,
-				IncludeExpired: exp, IncludeSuperseded: sup, Format: in.Format}
-			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Query(d, r, ops.Env{}) }))
+				IncludeExpired: exp, IncludeSuperseded: sup, Format: in.Format, Expand: in.Expand}
+			return result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Query(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "count", InputSchema: inputSchema[countIn](single), Description: "Count records matching where. Use it for every 'how many' question."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in countIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
-			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Count(d, r, ops.Env{}) }))
+			return result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Count(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "aggregate", InputSchema: inputSchema[aggregateIn](single), Description: "Compute count, sum, avg, min or max over records matching where, optionally per group (group_by). Use it for totals, averages and comparisons between groups instead of adding values yourself."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in aggregateIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup,
 				GroupBy: in.GroupBy, Metrics: in.Metrics, Sort: in.Sort, Limit: in.Limit, Format: in.Format}
-			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Aggregate(d, r, ops.Env{}) }))
+			return result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Aggregate(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "insert", InputSchema: inputSchema[insertIn](single), Description: "Insert one record. Values are validated; provenance is automatic."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in insertIn) (*sdk.CallToolResult, any, error) {
 			r := ops.Request{Type: in.Type, Record: in.Record}
-			env := ops.Env{Actor: actorOf(req, in.Actor)}
-			return result(s.write(in.File, true, func(d *rec.Document) (string, error) { return ops.Insert(d, r, env) }))
+			return result(s.write(in.File, true, actorOf(req, in.Actor), func(d *rec.Document, env ops.Env) (string, error) { return ops.Insert(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "upsert", InputSchema: inputSchema[upsertIn](single), Description: "Write one record by its key: creates it if the key does not exist, otherwise changes only the fields sent (null removes a field) and keeps the others. Needs %key; the key is required in record."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in upsertIn) (*sdk.CallToolResult, any, error) {
 			r := ops.Request{Type: in.Type, Record: in.Record}
-			env := ops.Env{Actor: actorOf(req, in.Actor)}
-			return result(s.write(in.File, false, func(d *rec.Document) (string, error) { return ops.Upsert(d, r, env) }))
+			return result(s.write(in.File, false, actorOf(req, in.Actor), func(d *rec.Document, env ops.Env) (string, error) { return ops.Upsert(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "update", InputSchema: inputSchema[updateIn](single), Description: "Change records matching where. set replaces values (null removes the field); append adds to a list field (creating it). Never set and append the same field."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in updateIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, Set: in.Set, Append: in.Append,
 				IncludeExpired: exp, IncludeSuperseded: sup}
-			env := ops.Env{Actor: actorOf(req, in.Actor)}
-			return result(s.write(in.File, false, func(d *rec.Document) (string, error) { return ops.Update(d, r, env) }))
+			return result(s.write(in.File, false, actorOf(req, in.Actor), func(d *rec.Document, env ops.Env) (string, error) { return ops.Update(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "delete", InputSchema: inputSchema[deleteIn](single), Description: "Delete records matching where."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in deleteIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
-			return result(s.write(in.File, false, func(d *rec.Document) (string, error) { return ops.Delete(d, r, ops.Env{}) }))
+			return result(s.write(in.File, false, "", func(d *rec.Document, env ops.Env) (string, error) { return ops.Delete(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "validate", InputSchema: inputSchema[describeIn](single), Description: "Check the file against its schema; lists problems with line numbers."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in describeIn) (*sdk.CallToolResult, any, error) {
-			return result(s.read(in.File, func(d *rec.Document) (string, error) { rep, _ := ops.Validate(d); return rep, nil }))
+			return result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { rep, _ := ops.Validate(d, env); return rep, nil }))
 		})
 	return srv
 }

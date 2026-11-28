@@ -49,6 +49,13 @@ func (s SizeRule) ok(n int) bool {
 	return n == s.N
 }
 
+// ExtRef is a reference to the key of a record type in another file
+// (%agentrec_ref: Field file.rec [Type]); File is relative to the file that
+// declares it, Type may be empty when that file has a single type.
+type ExtRef struct {
+	File, Type string
+}
+
 // FieldInfo describes a field as seen in the data (used by describe and for
 // type inference when there is no %type).
 type FieldInfo struct {
@@ -79,7 +86,8 @@ type Schema struct {
 	Doc         string
 	NotEnforced []string // descriptor fields preserved but not applied
 	Agent       AgentFields
-	Fields      []*FieldInfo // in display order
+	Refs        map[string]ExtRef // %agentrec_ref: field -> record type in another file
+	Fields      []*FieldInfo      // in display order
 	Records     int
 	Issues      []Issue // problems in the descriptor itself
 	declared    map[string]bool
@@ -190,7 +198,7 @@ func fieldList(v string) []string {
 
 // Compile builds the schema of a record set.
 func Compile(set *rec.RecordSet) *Schema {
-	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields,
+	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields, Refs: map[string]ExtRef{},
 		declared: map[string]bool{}, Records: len(set.Records)}
 	if set.Descriptor != nil {
 		s.line = set.Descriptor.Line
@@ -310,6 +318,20 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 }
 
 func (s *Schema) agentDescriptor(name, v string) {
+	if name == "%agentrec_ref" {
+		parts := strings.Fields(v)
+		if len(parts) < 2 || len(parts) > 3 || !rec.ValidFieldName(parts[0]) {
+			s.issue(name, "", "%agentrec_ref needs a field, a file and optionally a type, e.g. '%agentrec_ref: Origem canais.rec Canal'", false)
+			return
+		}
+		ref := ExtRef{File: parts[1]}
+		if len(parts) == 3 {
+			ref.Type = parts[2]
+		}
+		s.Refs[parts[0]] = ref
+		s.declared[parts[0]] = true
+		return
+	}
 	if !rec.ValidFieldName(v) {
 		s.issue(name, "", fmt.Sprintf("%s must name a field", name), false)
 		return

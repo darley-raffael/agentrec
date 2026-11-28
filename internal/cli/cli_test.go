@@ -119,6 +119,17 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("%v: code %d (want %d)\nstdout: %s\nstderr: %s\nwant: %q", s.args, r.code, s.code, r.out, r.err, s.out)
 		}
 	}
+	// consultas-e-referencias CA-10/CA-11 through the CLI: paths are relative to the file
+	dir := t.TempDir()
+	ar, cr := filepath.Join(dir, "a.rec"), filepath.Join(dir, "c.rec")
+	_ = os.WriteFile(ar, []byte("%rec: A\n%key: Id\n%agentrec_ref: Canal c.rec Canal\n\nId: a1\nCanal: x\n\nId: a2\nCanal: nada\n"), 0o644)
+	_ = os.WriteFile(cr, []byte("%rec: Canal\n%key: Id\n\nId: x\nNome: Xis\n"), 0o644)
+	if r := run(t, nil, "validate", ar); r.code != 1 || !strings.Contains(r.out, `A a2: field Canal: Canal "nada" does not exist in c.rec`) {
+		t.Fatalf("validate refs: %+v", r)
+	}
+	if r := run(t, nil, "query", ar, "-w", "Id = a1", "--expand", "Canal"); r.code != 0 || !strings.Contains(r.out, "Canal@c.rec[1]{Id|Nome}\nx|Xis\n") {
+		t.Fatalf("expand: %+v", r)
+	}
 	if r := run(t, nil, "upsert", fk, "-s", "Id=t1"); r.code != 1 || !strings.Contains(r.err, "actor is required") {
 		t.Fatalf("upsert without actor: %+v", r)
 	}

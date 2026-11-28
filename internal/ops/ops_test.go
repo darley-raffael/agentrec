@@ -251,7 +251,7 @@ func TestAllowedGetsProvenance(t *testing.T) { // RN-2 with %allowed
 	if v := d.Sets()[0].Descriptor.GetAll("%allowed"); len(v) != 2 {
 		t.Fatalf("%%allowed = %v", v)
 	}
-	if rep, ok := Validate(d); !ok {
+	if rep, ok := Validate(d, Env{}); !ok {
 		t.Fatal(rep)
 	}
 }
@@ -276,7 +276,7 @@ func TestHandEditedInvalidDoesNotBlock(t *testing.T) {
 	if _, err := Update(d, Request{Where: []query.Cond{w("Id", "eq", "2")}, Set: map[string]any{"Title": "changed"}}, env()); err != nil {
 		t.Fatalf("pre-existing error in another record must not block: %v", err)
 	}
-	rep, ok := Validate(d)
+	rep, ok := Validate(d, Env{})
 	if ok || !strings.Contains(rep, "line 5: T 1: field Title: mandatory field is missing") {
 		t.Fatal(rep)
 	}
@@ -324,7 +324,7 @@ func TestAgentFieldsGNU(t *testing.T) {
 func TestReviewFixes(t *testing.T) {
 	// multi-valued Supersedes: every value checked (existence and cycles)
 	d := doc(t, "%rec: F\n%key: Id\n\nId: a\nSupersedes: c\nSupersedes: b\n\nId: b\nSupersedes: a\n\nId: c\n")
-	if rep, ok := Validate(d); ok || !strings.Contains(rep, "cycle") {
+	if rep, ok := Validate(d, Env{}); ok || !strings.Contains(rep, "cycle") {
 		t.Fatalf("cycle through second value not found:\n%s", rep)
 	}
 	d = doc(t, "%rec: F\n%key: Id\n\nId: f1\n\nId: f2\nSupersedes: f1\n")

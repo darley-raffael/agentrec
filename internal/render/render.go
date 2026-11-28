@@ -17,6 +17,11 @@ type Table struct {
 	Records []*rec.Block // records shown (after limit)
 	Fields  []string     // projection; nil = every field present in Records
 	IsList  func(field string) bool
+	// Expanded maps a reference field and one of its values to the
+	// referenced record (query expand); Extra holds those records grouped by
+	// type, rendered after the main table in recview and rec.
+	Expanded map[string]map[string]*rec.Block
+	Extra    []Table
 }
 
 func (t Table) columns() []string {
@@ -75,6 +80,9 @@ func Recview(t Table) string {
 			}
 		}
 		sb.WriteByte('\n')
+	}
+	for _, x := range t.Extra {
+		sb.WriteString(Recview(x))
 	}
 	return sb.String()
 }
@@ -139,7 +147,11 @@ func Rec(t Table) string {
 		parts = append(parts, rec.NewRecord(b.Fields()).Canonical("\n"))
 	}
 	head := fmt.Sprintf("# %s: %d of %d records\n", typeOr(t.Type), len(t.Records), t.Total)
-	return head + strings.Join(parts, "\n")
+	out := head + strings.Join(parts, "\n")
+	for _, x := range t.Extra {
+		out += "\n" + Rec(x)
+	}
+	return out
 }
 
 func typeOr(s string) string {
@@ -149,6 +161,23 @@ func typeOr(s string) string {
 	return s
 }
 
+// object converts an expanded record to a JSON object; repeated fields are
+// arrays.
+func object(b *rec.Block) map[string]any {
+	m := map[string]any{}
+	for _, f := range b.Fields() {
+		switch cur := m[f.Name].(type) {
+		case nil:
+			m[f.Name] = f.Value
+		case string:
+			m[f.Name] = []string{cur, f.Value}
+		case []string:
+			m[f.Name] = append(cur, f.Value)
+		}
+	}
+	return m
+}
+
 // JSON renders {"type","total","shown","records":[{field: value|[values]}]}.
 func JSON(t Table) string {
 	cols := t.columns()
@@ -156,7 +185,14 @@ func JSON(t Table) string {
 	for _, r := range t.Records {
 		m := map[string]any{}
 		for _, c := range cols {
-			vals := r.GetAll(c)
+			vals := make([]any, 0, len(r.GetAll(c)))
+			for _, v := range r.GetAll(c) {
+				if b := t.Expanded[c][v]; b != nil {
+					vals = append(vals, object(b))
+				} else {
+					vals = append(vals, v)
+				}
+			}
 			switch {
 			case len(vals) == 0:
 			case len(vals) > 1 || (t.IsList != nil && t.IsList(c)):

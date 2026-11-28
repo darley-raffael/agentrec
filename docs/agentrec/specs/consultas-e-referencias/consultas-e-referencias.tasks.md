@@ -26,13 +26,13 @@
   - Verificação: CA-14 em `server_test.go`, com o mesmo resultado da CLI.
 
 ### Etapa 3 — referências (commit)
-- [ ] 5. `Env.Dir/Load`, `%agentrec_ref` no schema, `schema.ValidateWith`, `ops.Validate` com
+- [x] 5. `Env.Dir/Load`, `%agentrec_ref` no schema, `schema.ValidateWith`, `ops.Validate` com
   `Env`; CLI e MCP passam `Dir`/`Load` (RN-10 a RN-12; D-5, D-6)
   - Verificação: CA-10 em `ops` e `cli`.
-- [ ] 6. `expand` em `ops.Query` e na renderização (json, recview, rec), para `rec` e
+- [x] 6. `expand` em `ops.Query` e na renderização (json, recview, rec), para `rec` e
   `%agentrec_ref` (RN-7 a RN-9; D-7)
   - Verificação: CA-7, CA-8, CA-9 e CA-11.
-- [ ] 7. `--expand` na CLI e `expand` no MCP
+- [x] 7. `--expand` na CLI e `expand` no MCP
   - Verificação: passos de ponta a ponta.
 
 ### Etapa 4 — fechamento (commit)

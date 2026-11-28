@@ -91,8 +91,18 @@ func (r *Result) Errors() []Issue {
 	return out
 }
 
-// Validate checks the whole document (RN-6, RN-8, RN-24..26).
-func Validate(d *rec.Document) *Result {
+// Resolver returns the schema and the (normalized) keys of a record type in
+// another file, for %agentrec_ref; ok is false when the file or the type
+// cannot be read, and msg then says why.
+type Resolver func(ref ExtRef) (s *Schema, keys map[string]bool, msg string, ok bool)
+
+// Validate checks the whole document (RN-6, RN-8, RN-24..26). References to
+// other files are reported as not checked.
+func Validate(d *rec.Document) *Result { return ValidateWith(d, nil) }
+
+// ValidateWith is Validate with a resolver for references to other files
+// (consultas-e-referencias RN-11).
+func ValidateWith(d *rec.Document, ext Resolver) *Result {
 	res := &Result{Schemas: map[string]*Schema{}, Sets: d.Sets()}
 	keys := map[string]map[string]bool{}
 	for _, set := range res.Sets {
@@ -112,6 +122,7 @@ func Validate(d *rec.Document) *Result {
 	for _, set := range res.Sets {
 		s := res.Schemas[set.Name]
 		res.Issues = append(res.Issues, validateSet(s, set, keys, res.Schemas)...)
+		res.Issues = append(res.Issues, validateExtRefs(s, set, ext)...)
 	}
 	return res
 }
@@ -277,4 +288,48 @@ func validateSupersedes(s *Schema, set *rec.RecordSet, keys map[string]bool,
 		}
 	}
 	return nil
+}
+
+// validateExtRefs checks %agentrec_ref fields against the other file.
+func validateExtRefs(s *Schema, set *rec.RecordSet, ext Resolver) []Issue {
+	var out []Issue
+	for _, field := range sortedRefFields(s) {
+		ref := s.Refs[field]
+		var (
+			ts   *Schema
+			keys map[string]bool
+			msg  = "no file context"
+			ok   bool
+		)
+		if ext != nil {
+			ts, keys, msg, ok = ext(ref)
+		}
+		if !ok {
+			if len(set.Records) > 0 {
+				out = append(out, Issue{Type: s.Name, Field: field, Rule: "%agentrec_ref", Line: s.line, Warning: true,
+					Msg: fmt.Sprintf("references to %s not checked: %s", ref.File, msg)})
+			}
+			continue
+		}
+		for _, r := range set.Records {
+			for _, v := range r.GetAll(field) {
+				i := Issue{Type: s.Name, Field: field, Rule: "%agentrec_ref", Line: r.FieldLine(field, nil),
+					Record: RecordLabel(s, r), ident: recordIdent(r)}
+				if !keys[ts.KeyNorm(v)] {
+					i.Msg = fmt.Sprintf("%s %q does not exist in %s", ts.Name, v, ref.File)
+					out = append(out, i)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func sortedRefFields(s *Schema) []string {
+	var out []string
+	for f := range s.Refs {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
 }
