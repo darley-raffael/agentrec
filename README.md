@@ -6,7 +6,7 @@ configuração. O agente nunca edita o arquivo: ele usa operações validadas co
 humanos continuam podendo editar o arquivo à mão e versioná-lo no git.
 
 ```sh
-GOPRIVATE=github.com/darley-raffael go install github.com/darley-raffael/agentrec/cmd/agentrec@latest
+go install github.com/darley-raffael/agentrec/cmd/agentrec@latest   # ou baixe o binário em Releases
 
 agentrec describe memoria.rec
 agentrec count memoria.rec -w 'Confidence = high'
@@ -17,4 +17,4 @@ claude mcp add agentrec -- agentrec mcp /caminho/memoria.rec
 Documentação: [docs/agentrec](docs/agentrec/index.md) —
 [formato](docs/agentrec/formato.md), [operações](docs/agentrec/operacoes.md),
 [recursos para agentes](docs/agentrec/recursos-de-agente.md),
-[desenvolvimento](docs/agentrec/desenvolvimento.md).
+[desenvolvimento](docs/agentrec/desenvolvimento.md). Mudanças por versão: [CHANGELOG](CHANGELOG.md).

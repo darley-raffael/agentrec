@@ -55,3 +55,18 @@ acerto e o custo. O critério é acerto de 100% e tokens até 25% acima do prot�
 `goreleaser build --snapshot --clean` gera binários estáticos para linux, darwin e windows ×
 amd64 e arm64. O CI (`.github/workflows/ci.yml`) roda vet, testes e fuzzing nos 3 sistemas e
 gera os snapshots.
+
+As versões seguem [SemVer](https://semver.org/lang/pt-BR/). Enquanto a versão for `0.x`, um
+recurso novo sobe o número do meio (`0.1.0` → `0.2.0`) e uma correção sobe o último
+(`0.2.0` → `0.2.1`); uma mudança incompatível também sobe o do meio e fica marcada no changelog.
+
+Para publicar uma versão:
+
+1. Mover as entradas de "Não lançado" do [CHANGELOG](../../CHANGELOG.md) para a versão nova, com
+   a data.
+2. Criar e enviar a tag: `git tag -a v0.2.0 -m v0.2.0 && git push origin v0.2.0`.
+3. O workflow `.github/workflows/release.yml` roda os testes e publica a release no GitHub com
+   os binários e o `checksums.txt`.
+
+`agentrec version` mostra a versão gravada pelo goreleaser ou, num `go install ...@v0.2.0`, a
+versão do módulo; um build local mostra `dev`.

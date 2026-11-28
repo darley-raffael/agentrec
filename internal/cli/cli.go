@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -19,8 +20,17 @@ import (
 	"github.com/darley-raffael/agentrec/internal/store"
 )
 
-// Version is set at build time with -ldflags "-X github.com/darley-raffael/agentrec/internal/cli.Version=...".
-var Version = "dev"
+// Version is set at build time with -ldflags "-X github.com/darley-raffael/agentrec/internal/cli.Version=..."
+// (release binaries). For `go install ...@vX.Y.Z` it comes from the module
+// version recorded in the binary.
+var Version = moduleVersion("dev")
+
+func moduleVersion(fallback string) string {
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return strings.TrimPrefix(bi.Main.Version, "v")
+	}
+	return fallback
+}
 
 const condHelp = `Conditions (-w, repeatable, combined with AND):
   'Status = pending'  'Status != done'  'Port > 1000'  'Port >= 1000'  'Due <= 2026-12-31'
