@@ -75,6 +75,7 @@ type Request struct {
 	Append            map[string]any
 	Expand            []string // query: reference fields whose records are included
 	Nearest           string   // query: "Field=value", keep the closest record (per group)
+	Expect            *int     // update/delete: number of records that must be affected
 	Per               []string // query: group fields for Nearest
 	GroupBy           []string // aggregate
 	Metrics           []string // aggregate: "count", "sum:F", "avg:F", "min:F", "max:F"
@@ -719,6 +720,9 @@ func update(d *rec.Document, req Request, env Env) (string, error) {
 		return "", err
 	}
 	hint := t.hiddenHint(req, env, len(recs))
+	if err := checkExpect(req, len(recs), hint); err != nil {
+		return "", err
+	}
 	now := env.now()
 	for _, r := range recs {
 		if err := t.applyChanges(r, sets, apps, env.Actor, now); err != nil {
@@ -818,10 +822,29 @@ func deleteRecords(d *rec.Document, req Request, env Env) (string, error) {
 		return "", err
 	}
 	hint := t.hiddenHint(req, env, len(recs))
+	if err := checkExpect(req, len(recs), hint); err != nil {
+		return "", err
+	}
 	for _, r := range recs {
 		d.Remove(r)
 	}
 	return summary("deleted", t.sc, recs) + hint, nil
+}
+
+// checkExpect enforces the expected number of affected records
+// (escritas-e-esquema RN-1): a different count is a conflict and nothing is
+// written.
+func checkExpect(req Request, n int, hint string) error {
+	if req.Expect == nil {
+		return nil
+	}
+	if *req.Expect < 0 {
+		return userErr("expect must be 0 or more")
+	}
+	if n != *req.Expect {
+		return &Error{Code: CodeConflict, Msg: fmt.Sprintf("expected %d record(s) to change, %d matched; nothing was written%s", *req.Expect, n, hint)}
+	}
+	return nil
 }
 
 // Validate checks the whole document (RN-8). ok is false when there are

@@ -62,6 +62,11 @@ func describeSet(sb *strings.Builder, set *rec.RecordSet, s *schema.Schema) {
 	if s.Size != nil {
 		extra = append(extra, fmt.Sprintf("number of records must be %s %d", s.Size.Op, s.Size.N))
 	}
+	if len(s.Sort) == 0 { // escritas-e-esquema RN-5
+		if f := firstDateField(s); f != "" {
+			extra = append(extra, fmt.Sprintf("no default sort: results come in file order; use sort -%s for the most recent first", f))
+		}
+	}
 	for _, f := range sortedKeys(s.Lists) {
 		if s.Lists[f] == "" && contains(s.Unique, f) {
 			extra = append(extra, fmt.Sprintf("warning: %s is declared as a list (%%agentrec_list) and as %%unique", f))
@@ -94,6 +99,9 @@ func fieldLine(s *schema.Schema, name string, f *schema.FieldInfo) string {
 		kind = "reference to the key of " + ref.File
 		if ref.Type != "" {
 			kind = fmt.Sprintf("reference to %s in %s", ref.Type, ref.File)
+		}
+		if ref.Warn {
+			kind += ", broken references only warn"
 		}
 	} else if t := s.Types[name]; t != nil {
 		kind = t.Describe()
@@ -137,10 +145,32 @@ func fieldLine(s *schema.Schema, name string, f *schema.FieldInfo) string {
 	if f != nil && showValues(s, name, f) {
 		parts = append(parts, "values: "+strings.Join(f.Distinct, ", "))
 	}
-	if len(parts) == 0 {
-		return name
+	line := name
+	if len(parts) > 0 {
+		line += " (" + strings.Join(parts, "; ") + ")"
 	}
-	return name + " (" + strings.Join(parts, "; ") + ")"
+	if doc := s.FieldDocs[name]; doc != "" {
+		line += ": " + doc
+	}
+	if vd := s.ValueDocs[name]; len(vd) > 0 {
+		var vals []string
+		order := []string{}
+		if t := s.Types[name]; t != nil && t.Kind == "enum" {
+			order = t.Enum
+		}
+		for v := range vd { // values not in the enum (already warned) go last
+			if !contains(order, v) {
+				order = append(order, v)
+			}
+		}
+		for _, v := range order {
+			if d, ok := vd[v]; ok {
+				vals = append(vals, v+" = "+d)
+			}
+		}
+		line += "\n  values: " + strings.Join(vals, "; ")
+	}
+	return line
 }
 
 func showValues(s *schema.Schema, name string, f *schema.FieldInfo) bool {
@@ -164,5 +194,26 @@ func sortedKeys(m map[string]string) []string {
 		out = append(out, k)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// firstDateField is the first date field in display order that is not
+// provenance or expiration.
+func firstDateField(s *schema.Schema) string {
+	skip := s.Agent.Provenance()
+	skip[s.Agent.Expires] = true
+	for _, n := range append(fieldOrder(s), s.FieldNames()...) {
+		if !skip[n] && s.Kind(n) == "date" {
+			return n
+		}
+	}
+	return ""
+}
+
+func fieldOrder(s *schema.Schema) []string {
+	out := make([]string, 0, len(s.Fields))
+	for _, f := range s.Fields {
+		out = append(out, f.Name)
+	}
 	return out
 }

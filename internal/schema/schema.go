@@ -54,6 +54,7 @@ func (s SizeRule) ok(n int) bool {
 // declares it, Type may be empty when that file has a single type.
 type ExtRef struct {
 	File, Type string
+	Warn       bool // broken references are warnings, not errors (escritas-e-esquema RN-7)
 }
 
 // FieldInfo describes a field as seen in the data (used by describe and for
@@ -86,10 +87,13 @@ type Schema struct {
 	Doc         string
 	NotEnforced []string // descriptor fields preserved but not applied
 	Agent       AgentFields
-	Refs        map[string]ExtRef // %agentrec_ref: field -> record type in another file
-	Lists       map[string]string // %agentrec_list: field -> separator ("" = repeated field)
-	Nested      []string          // %agentrec_nested prefixes
-	Fields      []*FieldInfo      // in display order
+	Refs        map[string]ExtRef            // %agentrec_ref: field -> record type in another file
+	Lists       map[string]string            // %agentrec_list: field -> separator ("" = repeated field)
+	Nested      []string                     // %agentrec_nested prefixes
+	FieldDocs   map[string]string            // %agentrec_doc: Field text
+	ValueDocs   map[string]map[string]string // %agentrec_doc: Field.value text
+	docOrder    []string                     // documented field or field.value, in order
+	Fields      []*FieldInfo                 // in display order
 	Records     int
 	Issues      []Issue // problems in the descriptor itself
 	declared    map[string]bool
@@ -135,6 +139,24 @@ func (s *Schema) KeyNorm(v string) string {
 		return strconv.FormatFloat(f, 'g', -1, 64)
 	}
 	return v
+}
+
+// checkDocs warns about %agentrec_doc for unknown fields or for values that
+// are not in the field's enum (escritas-e-esquema RN-4). It runs after
+// inference, so fields that only appear in the data count as known.
+func (s *Schema) checkDocs() {
+	for _, target := range s.docOrder {
+		field, value, isValue := strings.Cut(target, ".")
+		if !s.Known(field) {
+			s.issue("%agentrec_doc", field, fmt.Sprintf("%%agentrec_doc documents %s, which is not a field of %s", field, s.Name), true)
+			continue
+		}
+		if isValue {
+			if t := s.Types[field]; t == nil || t.Kind != "enum" || !contains(t.Enum, value) {
+				s.issue("%agentrec_doc", field, fmt.Sprintf("%%agentrec_doc documents %s.%s, but %q is not a value of the enum of %s", field, value, value, field), true)
+			}
+		}
+	}
 }
 
 // Values returns the values of a field: the items of a list written on one
@@ -245,12 +267,14 @@ func fieldList(v string) []string {
 // Compile builds the schema of a record set.
 func Compile(set *rec.RecordSet) *Schema {
 	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields, Refs: map[string]ExtRef{}, Lists: map[string]string{},
+		FieldDocs: map[string]string{}, ValueDocs: map[string]map[string]string{},
 		declared: map[string]bool{}, Records: len(set.Records)}
 	if set.Descriptor != nil {
 		s.line = set.Descriptor.Line
 		s.compileDescriptor(set.Descriptor)
 	}
 	s.infer(set.Records)
+	s.checkDocs()
 	return s
 }
 
@@ -379,11 +403,16 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 func (s *Schema) agentDescriptor(name, v string) {
 	if name == "%agentrec_ref" {
 		parts := strings.Fields(v)
+		warn := false
+		if n := len(parts); n >= 3 && (parts[n-1] == "warn" || parts[n-1] == "error") {
+			warn = parts[n-1] == "warn"
+			parts = parts[:n-1]
+		}
 		if len(parts) < 2 || len(parts) > 3 || !rec.ValidFieldName(parts[0]) {
-			s.issue(name, "", "%agentrec_ref needs a field, a file and optionally a type, e.g. '%agentrec_ref: Origem canais.rec Canal'", false)
+			s.issue(name, "", "%agentrec_ref needs a field, a file, optionally a type and optionally warn, e.g. '%agentrec_ref: Origem canais.rec Canal warn'", false)
 			return
 		}
-		ref := ExtRef{File: parts[1]}
+		ref := ExtRef{File: parts[1], Warn: warn}
 		if len(parts) == 3 {
 			ref.Type = parts[2]
 		}
@@ -405,6 +434,28 @@ func (s *Schema) agentDescriptor(name, v string) {
 		}
 		s.Lists[field] = sep
 		s.declared[field] = true
+		return
+	case "%agentrec_doc":
+		target, text, _ := strings.Cut(v, " ")
+		text = strings.TrimSpace(text)
+		field, value, isValue := strings.Cut(target, ".")
+		if !rec.ValidFieldName(field) || (isValue && value == "") {
+			s.issue(name, "", "%agentrec_doc needs FIELD or FIELD.value and a text, e.g. '%agentrec_doc: Status.regra confirmed several times'", false)
+			return
+		}
+		if text == "" {
+			s.issue(name, field, fmt.Sprintf("%%agentrec_doc for %s has no text", target), true)
+			return
+		}
+		if isValue {
+			if s.ValueDocs[field] == nil {
+				s.ValueDocs[field] = map[string]string{}
+			}
+			s.ValueDocs[field][value] = text
+		} else {
+			s.FieldDocs[field] = text
+		}
+		s.docOrder = append(s.docOrder, target)
 		return
 	case "%agentrec_nested":
 		for _, p := range strings.Fields(v) {

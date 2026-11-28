@@ -73,7 +73,7 @@ func fileArg(cmd *cobra.Command, args []string) error {
 
 type opts struct {
 	typ, fields, sortBy, format, actor, jsonRec, groupBy, expand, nearest, per string
-	limit                                                                      int
+	limit, expect                                                              int
 	inclExp, inclSup, upsert                                                   bool
 	where, setRec, setF, appendF, unset, metrics                               []string
 }
@@ -96,6 +96,10 @@ func addActorFlag(c *cobra.Command, o *opts) {
 func (o *opts) request() (ops.Request, error) {
 	req := ops.Request{Type: o.typ, Sort: o.sortBy, Limit: o.limit, Format: o.format,
 		IncludeExpired: o.inclExp, IncludeSuperseded: o.inclSup}
+	if o.expect >= 0 {
+		e := o.expect
+		req.Expect = &e
+	}
 	for _, w := range o.where {
 		c, err := query.ParseCLI(w)
 		if err != nil {
@@ -259,6 +263,7 @@ func newRoot() *cobra.Command {
 	update.Flags().StringArrayVarP(&o.setF, "set", "s", nil, "FIELD=VALUE replaces the field (repeatable)")
 	update.Flags().StringArrayVar(&o.appendF, "append", nil, "FIELD=VALUE adds to a list field (repeatable)")
 	update.Flags().StringArrayVar(&o.unset, "unset", nil, "FIELD removes the field (repeatable)")
+	update.Flags().IntVar(&o.expect, "expect", -1, "number of records that must change; otherwise nothing is written (exit 2)")
 	addActorFlag(update, &o)
 
 	upsert := writeCmd("upsert FILE", "Insert a record, or change the one with the same key",
@@ -275,6 +280,7 @@ func newRoot() *cobra.Command {
 	del := writeCmd("delete FILE", "Delete records matching conditions", condHelp, false, &o, ops.Delete)
 	addTypeFlag(del, &o)
 	addWhereFlags(del, &o)
+	del.Flags().IntVar(&o.expect, "expect", -1, "number of records that must be deleted; otherwise nothing is deleted (exit 2)")
 
 	validate := &cobra.Command{
 		Use: "validate FILE", Short: "Check the file against its schema", Args: fileArg,

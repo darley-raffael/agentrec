@@ -13,6 +13,12 @@ Todas as mudanças relevantes do agentrec. O formato segue
 - `query --nearest Campo=valor [--per A,B]` (MCP: `nearest`, `per`): o registro mais próximo de
   um valor (número ou data), por grupo.
 
+- `update`/`delete --expect N` (MCP: `expect`): trava otimista; outra quantidade não grava nada
+  e sai com 2.
+- `%agentrec_doc`: documentação de campos e de valores de `enum`, mostrada no `describe`.
+- `describe` sugere ordenação quando o tipo tem campo de data e não tem `%sort`.
+- `%agentrec_ref ... warn`: referências quebradas como aviso, sem bloquear escritas.
+
 ### Alterado
 
 - Numa lista gravada numa linha, um valor com o separador vira vários itens

@@ -54,6 +54,7 @@ não tocados (por exemplo, editados à mão) não bloqueiam escritas em outros r
 | `%agentrec_list` | Declara que um campo é lista; com separador, grava a lista numa linha só (ver abaixo). |
 | `%agentrec_type` | Tipo dos itens de uma lista numa linha, com a sintaxe de `%type` (ver abaixo). |
 | `%agentrec_nested` | Agrupa campos `Prefixo_x` num objeto na saída JSON (ver abaixo). |
+| `%agentrec_doc` | Documenta um campo (`%agentrec_doc: Status situação do teste`) ou um valor de `enum` (`%agentrec_doc: Status.regra confirmada várias vezes`); o `describe` mostra. |
 | `%agentrec_ref` | Referência à chave de um tipo em outro arquivo (ver [Recursos para agentes](recursos-de-agente.md#referências-entre-arquivos)). |
 | `%agentrec_*` | Recursos para agentes (ver [Recursos para agentes](recursos-de-agente.md)). |
 

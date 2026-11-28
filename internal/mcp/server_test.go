@@ -113,6 +113,18 @@ func TestTools(t *testing.T) {
 	if !isErr || !strings.Contains(out, "use set OR append") {
 		t.Fatal(out)
 	}
+	// escritas-e-esquema CA-3: expect through MCP (and the schema says integer, not array)
+	if out, isErr = call(t, cs, "delete", map[string]any{"where": []any{map[string]any{"field": "Id", "op": "eq", "value": "nope"}}, "expect": 1}); !isErr || !strings.Contains(out, "expected 1 record(s) to change, 0 matched") {
+		t.Fatalf("expect: %s", out)
+	}
+	for _, tl := range tools.Tools {
+		if tl.Name == "update" {
+			raw, _ := json.Marshal(tl.InputSchema)
+			if !strings.Contains(string(raw), `(conflict)","type":"integer"`) {
+				t.Fatalf("expect schema: %s", raw)
+			}
+		}
+	}
 	data, _ := os.ReadFile(f)
 	if !strings.Contains(string(data), "Created_by: mcp:tester") {
 		t.Fatalf("actor from clientInfo missing:\n%s", data)

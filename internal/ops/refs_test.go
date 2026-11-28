@@ -231,3 +231,28 @@ func TestExternalRefGNU(t *testing.T) {
 		t.Fatalf("recfix rejected:\n%s\n%s", out, d.Bytes())
 	}
 }
+
+func TestExternalRefWarn(t *testing.T) { // escritas-e-esquema RN-7, RN-8, CA-8
+	dir := writeFiles(t, map[string]string{"leituras.rec": "%rec: Leitura\n%key: Id\n\nId: C7\n"})
+	path := filepath.Join(dir, "a.rec")
+	warn := "%rec: A\n%key: Id\n%agentrec_ref: Testes leituras.rec warn\n\nId: a1\nTestes: C7\nTestes: velho\n"
+	d := doc(t, warn)
+	rep, ok := Validate(d, fileEnv(path))
+	if !ok || !strings.Contains(rep, `warning: line 7: A a1: field Testes: Leitura "velho" does not exist in leituras.rec`) {
+		t.Fatalf("warn mode:\n%s", rep)
+	}
+	if _, err := Insert(d, Request{Record: map[string]any{"Id": "a2", "Testes": "nada"}}, fileEnv(path)); err != nil {
+		t.Fatalf("write must pass in warn mode: %v", err)
+	}
+	if !strings.Contains(Describe(d), "broken references only warn") {
+		t.Fatal(Describe(d))
+	}
+	// with the type and with explicit error
+	for _, decl := range []string{"Testes leituras.rec Leitura warn", "Testes leituras.rec Leitura error", "Testes leituras.rec error"} {
+		d2 := doc(t, strings.Replace(warn, "Testes leituras.rec warn", decl, 1))
+		_, err := Insert(d2, Request{Record: map[string]any{"Id": "a3", "Testes": "nada"}}, fileEnv(path))
+		if strings.HasSuffix(decl, "warn") != (err == nil) {
+			t.Fatalf("%s: %v", decl, err)
+		}
+	}
+}

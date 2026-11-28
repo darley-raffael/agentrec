@@ -322,10 +322,15 @@ func validateExtRefs(s *Schema, set *rec.RecordSet, ext Resolver) []Issue {
 		}
 		for _, r := range set.Records {
 			for _, v := range s.Values(r, field) {
-				i := Issue{Type: s.Name, Field: field, Rule: "%agentrec_ref", Line: r.FieldLine(field, nil),
+				line := r.FieldLine(field, &v) // the item's own line
+				if line == r.Line {
+					line = r.FieldLine(field, nil) // one-line list: the line of the field
+				}
+				i := Issue{Type: s.Name, Field: field, Rule: "%agentrec_ref", Line: line,
 					Record: RecordLabel(s, r), ident: recordIdent(r)}
 				if !keys[ts.KeyNorm(v)] {
 					i.Msg = fmt.Sprintf("%s %q does not exist in %s", ts.Name, v, ref.File)
+					i.Warning = ref.Warn
 					out = append(out, i)
 				}
 			}

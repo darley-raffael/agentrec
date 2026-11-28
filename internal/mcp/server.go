@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -35,7 +36,7 @@ type queryIn struct {
 	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Where   []query.Cond `json:"where,omitempty" jsonschema:"conditions, ANDed"`
 	Fields  []string     `json:"fields,omitempty" jsonschema:"fields to return"`
-	Sort    string       `json:"sort,omitempty" jsonschema:"sort field; -field for descending"`
+	Sort    string       `json:"sort,omitempty" jsonschema:"sort field; -field for descending. Default: the %sort of the type, else file order (see describe)"`
 	Limit   int          `json:"limit,omitempty" jsonschema:"max records (default 100)"`
 	Include []string     `json:"include,omitempty"`
 	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
@@ -85,6 +86,7 @@ type updateIn struct {
 	Append  map[string]any `json:"append,omitempty" jsonschema:"field: values to add to a list"`
 	Include []string       `json:"include,omitempty"`
 	Actor   string         `json:"actor,omitempty" jsonschema:"who changes (default: client name)"`
+	Expect  *int           `json:"expect,omitempty" jsonschema:"number of records that must change; otherwise nothing is written (conflict)"`
 }
 
 type deleteIn struct {
@@ -92,6 +94,7 @@ type deleteIn struct {
 	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Where   []query.Cond `json:"where" jsonschema:"conditions, ANDed"`
 	Include []string     `json:"include,omitempty"`
+	Expect  *int         `json:"expect,omitempty" jsonschema:"number of records that must be deleted; otherwise nothing is deleted (conflict)"`
 }
 
 // inputSchema infers the schema of T, restricts condition operators to an
@@ -105,8 +108,10 @@ func inputSchema[T any](single bool) *jsonschema.Schema {
 		delete(sc.Properties, "file")
 	}
 	for name, p := range sc.Properties {
-		if len(p.Types) > 0 { // []T is inferred as ["null","array"]; models only need "array"
+		if slices.Contains(p.Types, "array") { // []T is inferred as ["null","array"]; models only need "array"
 			p.Type, p.Types = "array", nil
+		} else if len(p.Types) == 2 && slices.Contains(p.Types, "null") { // *int: ["null","integer"]
+			p.Type, p.Types = p.Types[slices.Index(p.Types, "null")^1], nil
 		}
 		if name == "include" && p.Items != nil {
 			p.Items.Enum = []any{"expired", "superseded"}
@@ -250,14 +255,14 @@ func NewServer(files []string, version string) *sdk.Server {
 	sdk.AddTool(srv, &sdk.Tool{Name: "update", InputSchema: inputSchema[updateIn](single), Description: "Change records matching where. set replaces values (null removes the field); append adds to a list field (creating it). Never set and append the same field."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in updateIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
-			r := ops.Request{Type: in.Type, Where: in.Where, Set: in.Set, Append: in.Append,
+			r := ops.Request{Type: in.Type, Where: in.Where, Set: in.Set, Append: in.Append, Expect: in.Expect,
 				IncludeExpired: exp, IncludeSuperseded: sup}
 			return result(s.write(in.File, false, actorOf(req, in.Actor), func(d *rec.Document, env ops.Env) (string, error) { return ops.Update(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "delete", InputSchema: inputSchema[deleteIn](single), Description: "Delete records matching where."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in deleteIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
-			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
+			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup, Expect: in.Expect}
 			return result(s.write(in.File, false, "", func(d *rec.Document, env ops.Env) (string, error) { return ops.Delete(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "validate", InputSchema: inputSchema[describeIn](single), Description: "Check the file against its schema; lists problems with line numbers."},

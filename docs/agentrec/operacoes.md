@@ -20,7 +20,13 @@ interfaces chamam o mesmo código (`internal/ops`).
 | `delete` | Remove registros. |
 | `validate` | Confere o arquivo inteiro, inclusive o que foi editado à mão, e lista os problemas com a linha. |
 
-`update` e `delete` exigem ao menos uma condição. Quando o arquivo tem mais de um tipo, as
+`update` e `delete` exigem ao menos uma condição e aceitam `--expect N` (MCP: `expect`): se a
+quantidade de registros afetados for outra, nada é gravado e a saída é 2 (conflito). Serve como
+trava otimista: `update -w 'Id = x' -w 'Status = hipotese' --set Status=ok --expect 1` falha se o
+registro já não estiver em `hipotese`.
+
+Sem `sort`, o `query` usa o `%sort` do tipo e, sem ele, a ordem do arquivo; o `describe` avisa
+quando o tipo tem campo de data e não tem `%sort`. Quando o arquivo tem mais de um tipo, as
 operações exigem o tipo.
 
 `upsert` exige `%key` no tipo e o valor da chave no registro; `%auto` não gera a chave nele. A
