@@ -1,0 +1,340 @@
+// Package query implements record filtering, sorting and projection.
+package query
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/schema"
+)
+
+// Ops lists the supported condition operators.
+var Ops = []string{"eq", "ne", "contains", "word", "missing", "present", "gt", "lt"}
+
+// Cond is one filter condition. Conditions are combined with AND.
+type Cond struct {
+	Field string `json:"field"`
+	Op    string `json:"op" jsonschema:"on lists eq/ne mean has/has not; contains = substring; word = whole word"`
+	Value any    `json:"value,omitempty"`
+}
+
+// cliOps maps the CLI spelling of operators.
+var cliOps = map[string]string{
+	"=": "eq", "==": "eq", "eq": "eq", "!=": "ne", "ne": "ne",
+	"~": "contains", "contains": "contains", "has": "contains",
+	"word": "word", ">": "gt", "gt": "gt", "<": "lt", "lt": "lt",
+	"missing": "missing", "present": "present",
+}
+
+// ParseCLI parses "FIELD OP [VALUE]", e.g. "Status = pending", "Port > 1000",
+// "Tags has infra", "Text ~ redis", "Due missing".
+func ParseCLI(s string) (Cond, error) {
+	s = strings.TrimSpace(s)
+	sp := strings.IndexAny(s, " \t")
+	if sp < 0 {
+		return Cond{}, fmt.Errorf("condition %q: expected 'FIELD OP VALUE', e.g. 'Status = pending'", s)
+	}
+	field, rest := s[:sp], strings.TrimSpace(s[sp:])
+	opTok, value, _ := strings.Cut(rest, " ")
+	op, ok := cliOps[opTok]
+	if !ok {
+		return Cond{}, fmt.Errorf("condition %q: unknown operator %q; use =, !=, ~ (contains), has, word, >, <, missing, present", s, opTok)
+	}
+	value = strings.TrimSpace(value)
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		value = value[1 : len(value)-1]
+	}
+	c := Cond{Field: field, Op: op}
+	if op != "missing" && op != "present" {
+		if value == "" {
+			return Cond{}, fmt.Errorf("condition %q: operator %s needs a value", s, opTok)
+		}
+		c.Value = value
+	}
+	return c, nil
+}
+
+// ValueString converts a JSON-ish value to its recfile string form.
+func ValueString(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case float64:
+		if x == math.Trunc(x) && math.Abs(x) < 1e15 {
+			return strconv.FormatInt(int64(x), 10)
+		}
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	}
+	return fmt.Sprint(v)
+}
+
+type compiled struct {
+	field, op, value string
+	kind             string // number, date, bool, text
+	list             bool   // field is repeated (a list) in the data
+	num              float64
+	date             time.Time
+	word             *regexp.Regexp
+}
+
+// Filter is a compiled list of conditions.
+type Filter struct{ conds []compiled }
+
+// Compile validates conditions against the schema (unknown fields, invalid
+// operators, values not allowed by an enum) and prepares them.
+func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
+	f := &Filter{}
+	for _, c := range conds {
+		if !s.Known(c.Field) {
+			return nil, fmt.Errorf("unknown field %q in condition; fields of %s: %s", c.Field, typeLabel(s), strings.Join(s.FieldNames(), ", "))
+		}
+		if !slices.Contains(Ops, c.Op) {
+			return nil, fmt.Errorf("unknown operator %q; use one of: %s", c.Op, strings.Join(Ops, ", "))
+		}
+		cc := compiled{field: c.Field, op: c.Op, kind: s.Kind(c.Field)}
+		if fi := s.Field(c.Field); fi != nil && fi.Multi {
+			cc.list = true
+		}
+		if c.Op == "missing" || c.Op == "present" {
+			f.conds = append(f.conds, cc)
+			continue
+		}
+		if c.Value == nil {
+			return nil, fmt.Errorf("operator %s on %s needs a value", c.Op, c.Field)
+		}
+		cc.value = ValueString(c.Value)
+		if t := s.Types[c.Field]; t != nil && t.Kind == "enum" && (c.Op == "eq" || c.Op == "ne") {
+			if !slices.Contains(t.Enum, cc.value) {
+				return nil, fmt.Errorf("value %q is not allowed for %s; allowed: %s", cc.value, c.Field, strings.Join(t.Enum, ", "))
+			}
+		}
+		switch c.Op {
+		case "word":
+			cc.word = regexp.MustCompile(`(?i)(^|[^\pL\pN_])` + regexp.QuoteMeta(cc.value) + `($|[^\pL\pN_])`)
+		case "gt", "lt":
+			switch cc.kind {
+			case "number":
+				n, ok := schema.ParseReal(cc.value)
+				if !ok {
+					if i, okI := schema.ParseInt(cc.value); okI {
+						n, ok = float64(i), true
+					}
+				}
+				if !ok {
+					return nil, fmt.Errorf("%s is numeric; %q is not a number", c.Field, cc.value)
+				}
+				cc.num = n
+			case "date":
+				d, _, ok := schema.ParseDate(cc.value)
+				if !ok {
+					return nil, fmt.Errorf("%s is a date; use ISO 8601, e.g. 2026-12-31 or 2026-12-31T23:59:00-03:00", c.Field)
+				}
+				cc.date = d
+			}
+		case "eq", "ne":
+			if cc.kind == "number" {
+				if n, ok := numberOf(cc.value); ok {
+					cc.num = n
+				}
+			}
+		}
+		f.conds = append(f.conds, cc)
+	}
+	return f, nil
+}
+
+func typeLabel(s *schema.Schema) string {
+	if s.Name == "" {
+		return "this file"
+	}
+	return s.Name
+}
+
+func numberOf(v string) (float64, bool) {
+	if i, ok := schema.ParseInt(v); ok {
+		return float64(i), true
+	}
+	return schema.ParseReal(v)
+}
+
+func (c compiled) equal(v string) bool {
+	switch c.kind {
+	case "number":
+		if n, ok := numberOf(v); ok {
+			if m, ok2 := numberOf(c.value); ok2 {
+				return n == m
+			}
+		}
+	case "bool":
+		a, ok1 := schema.ParseBool(v)
+		b, ok2 := schema.ParseBool(c.value)
+		if ok1 && ok2 {
+			return a == b
+		}
+	case "date":
+		a, _, ok1 := schema.ParseDate(v)
+		b, _, ok2 := schema.ParseDate(c.value)
+		if ok1 && ok2 {
+			return a.Equal(b)
+		}
+	}
+	return v == c.value
+}
+
+func (c compiled) cmp(v string) (int, bool) {
+	switch c.kind {
+	case "number":
+		n, ok := numberOf(v)
+		if !ok {
+			return 0, false
+		}
+		switch {
+		case n < c.num:
+			return -1, true
+		case n > c.num:
+			return 1, true
+		}
+		return 0, true
+	case "date":
+		d, _, ok := schema.ParseDate(v)
+		if !ok {
+			return 0, false
+		}
+		return d.Compare(c.date), true
+	}
+	return strings.Compare(v, c.value), true
+}
+
+func (c compiled) match(r *rec.Block) bool {
+	vals := r.GetAll(c.field)
+	switch c.op {
+	case "missing":
+		return len(vals) == 0
+	case "present":
+		return len(vals) > 0
+	case "ne":
+		return !slices.ContainsFunc(vals, c.equal)
+	}
+	for _, v := range vals {
+		switch c.op {
+		case "eq":
+			if c.equal(v) {
+				return true
+			}
+		case "contains":
+			// RN-12: substring in text; item membership in a repeated field
+			if c.list && strings.EqualFold(v, c.value) {
+				return true
+			}
+			if !c.list && strings.Contains(strings.ToLower(v), strings.ToLower(c.value)) {
+				return true
+			}
+		case "word":
+			if c.word.MatchString(v) {
+				return true
+			}
+		case "gt", "lt":
+			if r, ok := c.cmp(v); ok && ((c.op == "gt" && r > 0) || (c.op == "lt" && r < 0)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Match reports whether a record satisfies every condition.
+func (f *Filter) Match(r *rec.Block) bool {
+	for _, c := range f.conds {
+		if !c.match(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// SortKey is a field with direction.
+type SortKey struct {
+	Field string
+	Desc  bool
+}
+
+// ParseSort parses "Field" or "-Field" (descending), comma separated.
+func ParseSort(s string) []SortKey {
+	var out []SortKey
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		out = append(out, SortKey{Field: strings.TrimPrefix(p, "-"), Desc: strings.HasPrefix(p, "-")})
+	}
+	return out
+}
+
+// Sort orders records (stable) by the given keys using each field's kind.
+// Records without the field go last.
+func Sort(s *schema.Schema, recs []*rec.Block, keys []SortKey) {
+	sort.SliceStable(recs, func(i, j int) bool {
+		for _, k := range keys {
+			a, okA := recs[i].Get(k.Field)
+			b, okB := recs[j].Get(k.Field)
+			if !okA || !okB {
+				if okA != okB {
+					return okA
+				}
+				continue
+			}
+			c := compareKind(s.Kind(k.Field), a, b)
+			if c == 0 {
+				continue
+			}
+			if k.Desc {
+				return c > 0
+			}
+			return c < 0
+		}
+		return false
+	})
+}
+
+func compareKind(kind, a, b string) int {
+	switch kind {
+	case "number":
+		x, ok1 := numberOf(a)
+		y, ok2 := numberOf(b)
+		if ok1 && ok2 {
+			switch {
+			case x < y:
+				return -1
+			case x > y:
+				return 1
+			}
+			return 0
+		}
+	case "date":
+		x, _, ok1 := schema.ParseDate(a)
+		y, _, ok2 := schema.ParseDate(b)
+		if ok1 && ok2 {
+			return x.Compare(y)
+		}
+	}
+	return strings.Compare(a, b)
+}

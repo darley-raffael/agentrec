@@ -1,0 +1,173 @@
+// Package render formats query results as recview, recfile or JSON.
+package render
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/darley-raffael/agentrec/internal/rec"
+)
+
+// Table is a query result.
+type Table struct {
+	Type    string
+	Total   int          // records that matched
+	Records []*rec.Block // records shown (after limit)
+	Fields  []string     // projection; nil = every field present in Records
+	IsList  func(field string) bool
+}
+
+func (t Table) columns() []string {
+	if len(t.Fields) > 0 {
+		return t.Fields
+	}
+	seen := map[string]bool{}
+	var cols []string
+	for _, r := range t.Records {
+		for _, f := range r.Fields() {
+			if !seen[f.Name] {
+				seen[f.Name] = true
+				cols = append(cols, f.Name)
+			}
+		}
+	}
+	return cols
+}
+
+func header(t Table, sep string, cols []string) string {
+	name := t.Type
+	if name == "" {
+		name = "Record"
+	}
+	count := strconv.Itoa(t.Total)
+	if len(t.Records) < t.Total {
+		count = fmt.Sprintf("%d/%d", len(t.Records), t.Total)
+	}
+	return fmt.Sprintf("%s[%s]{%s}", name, count, strings.Join(cols, sep))
+}
+
+// EscapeCell escapes a value for recview: \\ \| \; \n.
+func EscapeCell(v string) string {
+	r := strings.NewReplacer(`\`, `\\`, "|", `\|`, ";", `\;`, "\n", `\n`)
+	return r.Replace(v)
+}
+
+// Recview renders the compact view (RN-14): a header
+// Type[shown/total]{f1|f2}, then one line per record, '|' between fields,
+// ';' between repeated values, empty cell for a missing field.
+func Recview(t Table) string {
+	cols := t.columns()
+	var sb strings.Builder
+	sb.WriteString(header(t, "|", cols) + "\n")
+	for _, r := range t.Records {
+		for i, c := range cols {
+			if i > 0 {
+				sb.WriteByte('|')
+			}
+			vals := r.GetAll(c)
+			for j, v := range vals {
+				if j > 0 {
+					sb.WriteByte(';')
+				}
+				sb.WriteString(EscapeCell(v))
+			}
+		}
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+// DecodeRecview parses recview text back into rows of cells (each cell a list
+// of values). It is the inverse of Recview.
+func DecodeRecview(s string) (header string, rows [][][]string, err error) {
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	if len(lines) == 0 {
+		return "", nil, fmt.Errorf("empty recview")
+	}
+	header = lines[0]
+	for _, line := range lines[1:] {
+		var row [][]string
+		var cell []string
+		var cur strings.Builder
+		for i := 0; i < len(line); i++ {
+			c := line[i]
+			switch {
+			case c == '\\' && i+1 < len(line):
+				i++
+				if line[i] == 'n' {
+					cur.WriteByte('\n')
+				} else {
+					cur.WriteByte(line[i])
+				}
+			case c == ';':
+				cell = append(cell, cur.String())
+				cur.Reset()
+			case c == '|':
+				cell = append(cell, cur.String())
+				row = append(row, cell)
+				cell, cur = nil, strings.Builder{}
+			default:
+				cur.WriteByte(c)
+			}
+		}
+		cell = append(cell, cur.String())
+		row = append(row, cell)
+		rows = append(rows, row)
+	}
+	return header, rows, nil
+}
+
+// Rec renders the records in canonical recfile form, separated by blank lines.
+func Rec(t Table) string {
+	cols := t.Fields
+	var parts []string
+	for _, r := range t.Records {
+		b := r
+		if len(cols) > 0 {
+			var fs []rec.Field
+			for _, f := range r.Fields() {
+				for _, c := range cols {
+					if f.Name == c {
+						fs = append(fs, f)
+					}
+				}
+			}
+			b = rec.NewRecord(fs)
+		}
+		parts = append(parts, rec.NewRecord(b.Fields()).Canonical("\n"))
+	}
+	head := fmt.Sprintf("# %s: %d of %d records\n", typeOr(t.Type), len(t.Records), t.Total)
+	return head + strings.Join(parts, "\n")
+}
+
+func typeOr(s string) string {
+	if s == "" {
+		return "Record"
+	}
+	return s
+}
+
+// JSON renders {"type","total","shown","records":[{field: value|[values]}]}.
+func JSON(t Table) string {
+	cols := t.columns()
+	recs := make([]map[string]any, 0, len(t.Records))
+	for _, r := range t.Records {
+		m := map[string]any{}
+		for _, c := range cols {
+			vals := r.GetAll(c)
+			switch {
+			case len(vals) == 0:
+			case len(vals) > 1 || (t.IsList != nil && t.IsList(c)):
+				m[c] = vals
+			default:
+				m[c] = vals[0]
+			}
+		}
+		recs = append(recs, m)
+	}
+	out := map[string]any{"type": typeOr(t.Type), "total": t.Total, "shown": len(t.Records), "records": recs}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	return string(b) + "\n"
+}
