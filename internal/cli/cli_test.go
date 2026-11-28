@@ -91,6 +91,9 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"update", f, "-w", "Id = t2", "-s", "Status=pending"}, 0, "1 record updated"}, // -s shorthand
 		{[]string{"insert", f, "--json", `{"Id":"t3","Title":"x","Tags":[["a"]]}`}, 1, "no nested lists"},
 		{[]string{"update", f, "-w", "Id = t1", "-w", "Status = pending", "--set", "Status=x", "--expect", "1"}, 2, "expected 1 record(s) to change, 0 matched"}, // escritas-e-esquema CA-1
+		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--expect", "-5"}, 1, "expect must be 0 or more"},
+		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--expect", "1"}, 0, "1 record updated"},
+		{[]string{"delete", f, "-w", "Id = nope", "--expect", "1"}, 2, "expected 1 record(s) to change, 0 matched"},
 		{[]string{"update", f, "--set", "Status=x"}, 1, "at least one condition"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=x", "--unset", "Status"}, 1, "use --set OR --unset"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Nope=1"}, 1, `unknown field "Nope"`},

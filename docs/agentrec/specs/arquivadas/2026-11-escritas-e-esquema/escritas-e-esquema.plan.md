@@ -16,6 +16,12 @@
 - D-4: `ExtRef.Warn bool`; `validateExtRefs` marca a issue como aviso quando `Warn`. Como
   avisos não bloqueiam escritas, nada muda em `ops`.
 
+- D-5: Correções da revisão (2026-11-28): na CLI, `--expect` é repassado sempre que a flag é
+  usada (`Changed`), e um valor negativo é recusado em vez de ignorado; no MCP, `expect` aceita
+  `null`; o `describe` mostra só valores documentados que estão no enum; continuação no texto do
+  `%agentrec_doc` vira espaço e documentação duplicada é aviso; aviso de referência com valor
+  repetido aponta a linha de cada ocorrência.
+
 ## Ordem de construção
 
 1. `expect` em ops, CLI e MCP.

@@ -117,10 +117,16 @@ func TestTools(t *testing.T) {
 	if out, isErr = call(t, cs, "delete", map[string]any{"where": []any{map[string]any{"field": "Id", "op": "eq", "value": "nope"}}, "expect": 1}); !isErr || !strings.Contains(out, "expected 1 record(s) to change, 0 matched") {
 		t.Fatalf("expect: %s", out)
 	}
+	if out, isErr = call(t, cs, "update", map[string]any{"where": []any{map[string]any{"field": "Id", "op": "eq", "value": "f2"}}, "set": map[string]any{"Text": "y"}, "expect": 1}); isErr {
+		t.Fatalf("update with expect 1: %s", out)
+	}
+	if out, isErr = call(t, cs, "update", map[string]any{"where": []any{map[string]any{"field": "Id", "op": "eq", "value": "f2"}}, "set": map[string]any{"Text": "z"}, "expect": nil}); isErr {
+		t.Fatalf("expect null must be accepted: %s", out)
+	}
 	for _, tl := range tools.Tools {
 		if tl.Name == "update" {
 			raw, _ := json.Marshal(tl.InputSchema)
-			if !strings.Contains(string(raw), `(conflict)","type":"integer"`) {
+			if !strings.Contains(string(raw), `(conflict)","type":["null","integer"]`) {
 				t.Fatalf("expect schema: %s", raw)
 			}
 		}

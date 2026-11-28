@@ -110,9 +110,7 @@ func inputSchema[T any](single bool) *jsonschema.Schema {
 	for name, p := range sc.Properties {
 		if slices.Contains(p.Types, "array") { // []T is inferred as ["null","array"]; models only need "array"
 			p.Type, p.Types = "array", nil
-		} else if len(p.Types) == 2 && slices.Contains(p.Types, "null") { // *int: ["null","integer"]
-			p.Type, p.Types = p.Types[slices.Index(p.Types, "null")^1], nil
-		}
+		} // *int stays ["null","integer"]: models sometimes send null for optional parameters
 		if name == "include" && p.Items != nil {
 			p.Items.Enum = []any{"expired", "superseded"}
 		}

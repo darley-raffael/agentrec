@@ -82,3 +82,15 @@ Issues abertas a partir do uso no projeto piloto:
 ## Perguntas em aberto
 
 Nenhuma.
+
+## Rastreabilidade
+
+| Regra | Critério | Teste |
+|---|---|---|
+| RN-1 | CA-1, CA-2 | `internal/ops/expect_test.go` › `TestExpect`, `TestExpectHidden`; `internal/cli/cli_test.go` › `TestEndToEnd` (código 2, sucesso, negativo, delete) |
+| RN-1 | CA-3 | `internal/mcp/server_test.go` › `TestTools` (delete e update com `expect`, `null` aceito, esquema) |
+| RN-2 | CA-4 | `TestExpect` (sem `expect`, `0 records updated`) |
+| RN-3 | CA-5 | `internal/ops/docs_test.go` › `TestFieldAndValueDocs`, `TestDocsReviewFixes` (enum por `%agentrec_type`, continuação) |
+| RN-4 | CA-6 | `TestFieldAndValueDocs`; `TestDocsReviewFixes` (duplicado, sem texto, campo sem enum, não declara o campo) |
+| RN-5, RN-6 | CA-7 | `TestSortHint`; `TestDocsReviewFixes` (expiração e proveniência com nome próprio); a descrição do `sort` no MCP está em `internal/mcp/server.go` (`queryIn`) |
+| RN-7, RN-8 | CA-8 | `internal/ops/refs_test.go` › `TestExternalRefWarn`, `TestExternalRefWarnReviewFixes` (`warn warn`, linhas, `recfix`) |

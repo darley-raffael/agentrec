@@ -329,8 +329,10 @@ func validateExtRefs(s *Schema, set *rec.RecordSet, ext Resolver) []Issue {
 			continue
 		}
 		for _, r := range set.Records {
+			seen := map[string]int{}
 			for _, v := range s.Values(r, field) {
-				line := r.FieldLine(field, &v) // the item's own line
+				seen[v]++
+				line := nthLine(r, field, v, seen[v]) // the item's own line
 				if line == r.Line {
 					line = r.FieldLine(field, nil) // one-line list: the line of the field
 				}
@@ -354,4 +356,17 @@ func sortedRefFields(s *Schema) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// nthLine is the line of the n-th entry of field with value v, or the record
+// line when there is none (a one-line list item).
+func nthLine(r *rec.Block, field, v string, n int) int {
+	for _, e := range r.Entries {
+		if !e.IsComment && e.Field.Name == field && e.Field.Value == v && e.Line > 0 {
+			if n--; n == 0 {
+				return e.Line
+			}
+		}
+	}
+	return r.Line
 }

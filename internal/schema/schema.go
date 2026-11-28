@@ -5,6 +5,7 @@ package schema
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -509,7 +510,7 @@ func (s *Schema) agentDescriptor(name, v string) {
 		return
 	case "%agentrec_doc":
 		target, text, _ := strings.Cut(v, " ")
-		text = strings.TrimSpace(text)
+		text = strings.Join(strings.Fields(text), " ") // continuation lines become spaces
 		field, value, isValue := strings.Cut(target, ".")
 		if !rec.ValidFieldName(field) || (isValue && value == "") {
 			s.issue(name, "", "%agentrec_doc needs FIELD or FIELD.value and a text, e.g. '%agentrec_doc: Status.regra confirmed several times'", false)
@@ -518,6 +519,9 @@ func (s *Schema) agentDescriptor(name, v string) {
 		if text == "" {
 			s.issue(name, field, fmt.Sprintf("%%agentrec_doc for %s has no text", target), true)
 			return
+		}
+		if slices.Contains(s.docOrder, target) {
+			s.issue(name, field, fmt.Sprintf("%s is documented twice; the last text is used", target), true)
 		}
 		if isValue {
 			if s.ValueDocs[field] == nil {

@@ -256,3 +256,20 @@ func TestExternalRefWarn(t *testing.T) { // escritas-e-esquema RN-7, RN-8, CA-8
 		}
 	}
 }
+
+func TestExternalRefWarnReviewFixes(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"l.rec": "%rec: warn\n%key: Id\n\nId: C7\n"})
+	path := filepath.Join(dir, "a.rec")
+	// RN-8: "warn warn" is the type warn with severity warn; a repeated broken value points at each line
+	d := doc(t, "%rec: A\n%key: Id\n%agentrec_ref: T l.rec warn warn\n%agentrec_doc: T leituras\n\nId: a1\nT: velho\nT: velho\n")
+	rep, ok := Validate(d, fileEnv(path))
+	if !ok || !strings.Contains(rep, "line 7: A a1: field T: warn \"velho\"") || !strings.Contains(rep, "line 8: A a1: field T: warn \"velho\"") {
+		t.Fatalf("warn warn / lines:\n%s", rep)
+	}
+	if recfix, err := exec.LookPath("recfix"); err == nil {
+		_ = os.WriteFile(path, d.Bytes(), 0o644)
+		if out, err := exec.Command(recfix, "--check", path).CombinedOutput(); err != nil {
+			t.Fatalf("recfix: %s", out)
+		}
+	}
+}

@@ -163,17 +163,16 @@ func fieldLine(s *schema.Schema, name string, f *schema.FieldInfo) string {
 		if t := s.Types[name]; t != nil && t.Kind == "enum" {
 			order = t.Enum
 		}
-		for v := range vd { // values not in the enum (already warned) go last
-			if !contains(order, v) {
-				order = append(order, v)
-			}
-		}
+		// only values of the enum: documented values outside it are warned by validate
+		// and must not look allowed here
 		for _, v := range order {
 			if d, ok := vd[v]; ok {
 				vals = append(vals, v+" = "+d)
 			}
 		}
-		line += "\n  values: " + strings.Join(vals, "; ")
+		if len(vals) > 0 {
+			line += "\n  values: " + strings.Join(vals, "; ")
+		}
 	}
 	return line
 }
