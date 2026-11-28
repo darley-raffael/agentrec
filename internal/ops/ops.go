@@ -253,21 +253,26 @@ func requireActor(env Env) error {
 	return nil
 }
 
-// values flattens a JSON-ish value into recfile values.
-func values(v any) []string {
+// values flattens a JSON-ish value into recfile values. A list may hold
+// only scalars: recfiles have no nested lists or lists of objects.
+func values(field string, v any) ([]string, error) {
 	switch x := v.(type) {
 	case nil:
-		return nil
+		return nil, nil
 	case []any:
-		var out []string
+		out := make([]string, 0, len(x))
 		for _, e := range x {
+			switch e.(type) {
+			case []any, map[string]any:
+				return nil, userErr("field %s: list items must be text, numbers or booleans; recfiles have no nested lists or lists of objects (use a separate record type and a rec reference)", field)
+			}
 			out = append(out, query.ValueString(e))
 		}
-		return out
+		return out, nil
 	case []string:
-		return x
+		return x, nil
 	}
-	return []string{query.ValueString(v)}
+	return []string{query.ValueString(v)}, nil
 }
 
 // flatten expands nested objects into Parent_child fields.
@@ -464,7 +469,10 @@ func insert(d *rec.Document, req Request, env Env) (string, error) {
 		if err := t.checkWritable(k, false); err != nil {
 			return "", err
 		}
-		vals, err := t.convertAll(k, values(fields[k]))
+		vals, err := values(k, fields[k])
+		if err == nil {
+			vals, err = t.convertAll(k, vals)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -553,7 +561,10 @@ func update(d *rec.Document, req Request, env Env) (string, error) {
 		if err := t.checkWritable(k, true); err != nil {
 			return "", err
 		}
-		vals, err := t.convertAll(k, values(set[k]))
+		vals, err := values(k, set[k])
+		if err == nil {
+			vals, err = t.convertAll(k, vals)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -563,7 +574,10 @@ func update(d *rec.Document, req Request, env Env) (string, error) {
 		if err := t.checkWritable(k, true); err != nil {
 			return "", err
 		}
-		vals, err := t.convertAll(k, values(app[k]))
+		vals, err := values(k, app[k])
+		if err == nil {
+			vals, err = t.convertAll(k, vals)
+		}
 		if err != nil {
 			return "", err
 		}

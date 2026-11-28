@@ -209,7 +209,7 @@ func newRoot() *cobra.Command {
 	update := writeCmd("update FILE", "Change records matching conditions", condHelp+"\n\n"+writeHelp, false, &o, ops.Update)
 	addTypeFlag(update, &o)
 	addWhereFlags(update, &o)
-	update.Flags().StringArrayVar(&o.setF, "set", nil, "FIELD=VALUE replaces the field (repeatable)")
+	update.Flags().StringArrayVarP(&o.setF, "set", "s", nil, "FIELD=VALUE replaces the field (repeatable)")
 	update.Flags().StringArrayVar(&o.appendF, "append", nil, "FIELD=VALUE adds to a list field (repeatable)")
 	update.Flags().StringArrayVar(&o.unset, "unset", nil, "FIELD removes the field (repeatable)")
 	addActorFlag(update, &o)

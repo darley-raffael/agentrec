@@ -73,3 +73,7 @@ tipos recém-declarados ainda sem registros, aceitam qualquer campo.
 
 O formato é plano. Objetos aninhados enviados pelo MCP ou pela CLI (`--json`) são achatados em
 `Pai_filho`, por exemplo `Opcoes.timeout_ms` vira `Opcoes_timeout_ms`.
+
+Listas são campos repetidos e só guardam valores simples (texto, número, booleano). Uma
+lista dentro de lista, ou uma lista de objetos, é recusada com erro; para isso, use outro tipo
+de registro e uma referência `rec`.

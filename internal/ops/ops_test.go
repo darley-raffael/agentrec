@@ -84,6 +84,12 @@ func TestInsertValidation(t *testing.T) {
 	mustErr(t, err, "actor is required") // CA-14
 	_, err = Insert(d, Request{Record: map[string]any{"Id": "t9", "Title": "ends with \\"}}, env())
 	mustErr(t, err, "backslash")
+	_, err = Insert(d, Request{Record: map[string]any{"Id": "t9", "Title": "x", "Points": []any{[]any{"a"}}}}, env())
+	mustErr(t, err, "field Points: list items must be text")
+	_, err = Insert(d, Request{Record: map[string]any{"Id": "t9", "Title": "x", "Points": []any{map[string]any{"a": "b"}}}}, env())
+	mustErr(t, err, "no nested lists or lists of objects")
+	_, err = Update(d, Request{Where: []query.Cond{w("Id", "eq", "t1")}, Append: map[string]any{"Points": []any{[]any{"a"}}}}, env())
+	mustErr(t, err, "field Points: list items must be text")
 	if string(d.Bytes()) != tasks {
 		t.Fatal("failed inserts must not change the document")
 	}
