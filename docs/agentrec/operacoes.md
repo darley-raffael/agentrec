@@ -138,6 +138,34 @@ As flags podem vir antes ou depois do arquivo. Cada comando tem `--help`.
 Códigos de saída: `0` sucesso; `1` erro de uso ou de validação; `2` conflito ou arquivo travado
 (pode repetir); `3` erro interno.
 
+## Importar dados
+
+```sh
+agentrec import leituras.csv -t Leitura --key id -o leituras.rec
+agentrec import dados.json -t Fato --schema-only        # só o esquema deduzido
+```
+
+Lê CSV (com cabeçalho), JSON (array de objetos) ou JSONL (um objeto por linha; `-` lê a entrada
+padrão com `--from`). Deduz `int`, `real`, `bool`, `date` e `enum` (até 8 valores que se repetem,
+só com letras sem acento, números, `_` e `-`), `%mandatory` (campos presentes em todos os
+registros), listas (arrays do JSON, com `%agentrec_list`) e objetos (`Pai_filho`, com
+`%agentrec_nested`). Nomes de coluna viram nomes válidos (`Título` → `Titulo`, `1ª visita` →
+`F_1_visita`). O resultado é conferido pelo `validate`; revise o esquema antes de usar. `-o` nunca
+sobrescreve um arquivo existente (no Windows, prefira `-o` a redirecionar com `>`, que pode gravar
+em UTF-16).
+
+## Atualizar o agentrec
+
+```sh
+agentrec upgrade            # instala a última release, se for mais nova
+agentrec upgrade --check    # só informa
+agentrec upgrade --version 0.2.0
+```
+
+Baixa o arquivo do sistema na release do GitHub, confere o SHA-256 com o `checksums.txt` e troca
+o executável em uso. Um build de desenvolvimento só é trocado com `--force`. No Windows, feche os
+clientes MCP que rodam `agentrec mcp` antes. O comando não existe no MCP.
+
 ## Servidor MCP
 
 ```sh

@@ -10,14 +10,17 @@ import (
 	"os"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/darley-raffael/agentrec/internal/importer"
 	"github.com/darley-raffael/agentrec/internal/mcp"
 	"github.com/darley-raffael/agentrec/internal/ops"
 	"github.com/darley-raffael/agentrec/internal/query"
 	"github.com/darley-raffael/agentrec/internal/rec"
 	"github.com/darley-raffael/agentrec/internal/store"
+	"github.com/darley-raffael/agentrec/internal/upgrade"
 )
 
 // Version is set at build time with -ldflags "-X github.com/darley-raffael/agentrec/internal/cli.Version=..."
@@ -320,7 +323,7 @@ func newRoot() *cobra.Command {
 		Run: func(cmd *cobra.Command, _ []string) { fmt.Fprintln(cmd.OutOrStdout(), "agentrec", Version) },
 	}
 
-	root.AddCommand(describe, query, count, aggregate, insert, update, upsert, del, validate, mcpCmd, version)
+	root.AddCommand(describe, query, count, aggregate, insert, update, upsert, del, validate, importCommand(), upgradeCommand(), mcpCmd, version)
 	return root
 }
 
@@ -375,4 +378,89 @@ func ensureNL(s string) string {
 		return s
 	}
 	return s + "\n"
+}
+
+// importCommand converts CSV/JSON/JSONL into a recfile (import-e-upgrade RN-1 to RN-6).
+func importCommand() *cobra.Command {
+	var typ, key, out, from string
+	var schemaOnly bool
+	c := &cobra.Command{
+		Use:   "import SOURCE",
+		Short: "Create a recfile from CSV, JSON or JSONL, deducing the schema",
+		Long: `Reads a CSV with a header, a JSON array of objects or JSONL (one object per line;
+SOURCE "-" reads standard input, with --from) and writes a recfile: types (int, real, bool,
+date, enum), %mandatory, lists (JSON arrays) and objects (Parent_child) are deduced from the
+data. Review the schema before using the file. Without -o, the result goes to standard output.`,
+		Args: fileArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if typ == "" {
+				return userErr("import needs -t TYPE, the name of the record type to create")
+			}
+			var in io.Reader = cmd.InOrStdin()
+			if args[0] != "-" {
+				f, err := os.Open(args[0])
+				if err != nil {
+					return userErr("%v", err)
+				}
+				defer f.Close()
+				in = f
+			}
+			text, err := importer.Run(in, importer.Options{Type: typ, Key: key, From: from, Source: args[0], SchemaOnly: schemaOnly, Now: time.Now()})
+			if err != nil {
+				return userErr("%v", err)
+			}
+			if out == "" {
+				fmt.Fprint(cmd.OutOrStdout(), text)
+				return nil
+			}
+			f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				if os.IsExist(err) {
+					return userErr("%s already exists; choose another name (import never overwrites)", out)
+				}
+				return userErr("%v", err)
+			}
+			if _, err := f.WriteString(text); err != nil {
+				f.Close()
+				return userErr("%v", err)
+			}
+			if err := f.Close(); err != nil {
+				return userErr("%v", err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "wrote %s\n", out)
+			return nil
+		},
+	}
+	c.Flags().StringVarP(&typ, "type", "t", "", "name of the record type to create (required)")
+	c.Flags().StringVar(&key, "key", "", "field to use as %key (must be present and unique)")
+	c.Flags().StringVarP(&out, "output", "o", "", "write to this file (never overwrites) instead of standard output")
+	c.Flags().StringVar(&from, "from", "", "csv, json or jsonl (default: by the file suffix)")
+	c.Flags().BoolVar(&schemaOnly, "schema-only", false, "write only the deduced schema")
+	return c
+}
+
+// upgradeCommand replaces this executable with a GitHub release
+// (import-e-upgrade RN-7 to RN-10).
+func upgradeCommand() *cobra.Command {
+	var check, force bool
+	var version string
+	c := &cobra.Command{
+		Use:   "upgrade",
+		Short: "Update agentrec to the latest release",
+		Long: `Downloads the latest release for this system from GitHub, checks its SHA-256
+against the release checksums and replaces this executable. --check only reports.
+On Windows, close MCP clients running 'agentrec mcp' first.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			err := upgrade.Run(upgrade.Options{Current: Version, Version: version, Check: check, Force: force, Out: cmd.OutOrStdout()})
+			if err != nil {
+				return userErr("%v", err)
+			}
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&check, "check", false, "only report whether a newer release exists")
+	c.Flags().StringVar(&version, "version", "", "install this version instead of the latest (e.g. 0.2.0)")
+	c.Flags().BoolVar(&force, "force", false, "replace a development build, or reinstall the same version")
+	return c
 }

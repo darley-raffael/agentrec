@@ -23,6 +23,11 @@ Todas as mudanças relevantes do agentrec. O formato segue
   projeção, ordenação, agrupamento e `--nearest`; nunca é gravado.
 - `--format table` (com `--width`) e `--format md` no `query` e no `aggregate`.
 
+- `agentrec import`: cria um recfile de CSV, JSON ou JSONL, deduzindo tipos, `enum`,
+  `%mandatory`, listas e objetos.
+- `agentrec upgrade` (`--check`, `--version`, `--force`): atualiza o próprio executável a partir
+  das releases do GitHub, conferindo o checksum.
+
 ### Alterado
 
 - Numa lista gravada numa linha, um valor com o separador vira vários itens

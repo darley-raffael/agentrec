@@ -145,6 +145,23 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("per without nearest: %+v", r)
 	}
 
+	// import-e-upgrade CA-5: -o never overwrites; --schema-only
+	src := filepath.Join(t.TempDir(), "d.csv")
+	_ = os.WriteFile(src, []byte("id,v\n1,a\n2,a\n"), 0o644)
+	outp := filepath.Join(filepath.Dir(src), "d.rec")
+	if r := run(t, nil, "import", src, "-t", "D", "--key", "id", "-o", outp); r.code != 0 || !strings.Contains(r.out, "wrote") {
+		t.Fatalf("import: %+v", r)
+	}
+	if r := run(t, nil, "validate", outp); r.code != 0 {
+		t.Fatalf("imported file invalid: %+v", r)
+	}
+	if r := run(t, nil, "import", src, "-t", "D", "-o", outp); r.code != 1 || !strings.Contains(r.err, "already exists") {
+		t.Fatalf("overwrite: %+v", r)
+	}
+	if r := run(t, nil, "import", src, "-t", "D", "--schema-only"); r.code != 0 || strings.Contains(r.out, "v: a") || !strings.Contains(r.out, "%type: v enum a") {
+		t.Fatalf("schema-only: %+v", r)
+	}
+
 	// listas-e-objetos: empty list vs removed field through the CLI
 	fl := filepath.Join(t.TempDir(), "l.rec")
 	_ = os.WriteFile(fl, []byte("%rec: N\n%key: Id\n%agentrec_list: Tags ,\n\nId: 1\nTags: a, b\n"), 0o644)

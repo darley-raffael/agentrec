@@ -23,6 +23,9 @@ usuário):
 irm https://raw.githubusercontent.com/darley-raffael/agentrec/main/install.ps1 | iex
 ```
 
+Depois de instalado, `agentrec upgrade` atualiza para a última release (`--check` só informa,
+`--version X` instala uma versão específica).
+
 Variáveis opcionais: `AGENTREC_VERSION=0.1.0` fixa uma versão, `AGENTREC_INSTALL_DIR` muda a
 pasta e, no Windows, `AGENTREC_NO_MODIFY_PATH=1` não mexe no PATH. Também dá para instalar com
 `go install github.com/darley-raffael/agentrec/cmd/agentrec@latest`. No Windows, feche o cliente
