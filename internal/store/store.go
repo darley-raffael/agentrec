@@ -1,0 +1,190 @@
+// Package store reads and writes recfiles safely: writes take a lock, check
+// that the file did not change since it was read, and replace the file
+// atomically (RN-27..30, plan D-6..D-8).
+package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/gofrs/flock"
+
+	"github.com/darley-raffael/agentrec/internal/ops"
+	"github.com/darley-raffael/agentrec/internal/rec"
+)
+
+// Options configure writes.
+type Options struct {
+	LockTimeout time.Duration // default 5s
+}
+
+// Test hooks.
+var (
+	afterApply   func(path string) // between applying the edit and the final hash check
+	beforeRename func() error      // after the temp file is written
+)
+
+func conflict(format string, a ...any) error {
+	return &ops.Error{Code: ops.CodeConflict, Msg: fmt.Sprintf(format, a...)}
+}
+
+func userErr(format string, a ...any) error {
+	return &ops.Error{Code: ops.CodeUser, Msg: fmt.Sprintf(format, a...)}
+}
+
+func internal(err error) error { return &ops.Error{Code: ops.CodeInternal, Msg: err.Error()} }
+
+func parse(path string, data []byte) (*rec.Document, error) {
+	d, err := rec.Parse(data)
+	if err != nil {
+		var se *rec.SyntaxError
+		if errors.As(err, &se) {
+			return nil, userErr("%s: syntax error at line %d: %s", filepath.Base(path), se.Line, se.Msg)
+		}
+		return nil, internal(err)
+	}
+	return d, nil
+}
+
+// Read loads and parses a file for read-only operations. Each call reads the
+// current content (RN-27).
+func Read(path string) (*rec.Document, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, userErr("file %s does not exist", path)
+	}
+	if err != nil {
+		return nil, internal(err)
+	}
+	return parse(path, data)
+}
+
+// Write applies fn to the document under the file lock and saves the result.
+// When create is true a missing file is treated as empty.
+func Write(path string, create bool, opts Options, fn func(*rec.Document) (string, error)) (string, error) {
+	if opts.LockTimeout <= 0 {
+		opts.LockTimeout = 5 * time.Second
+		if v, err := time.ParseDuration(os.Getenv("AGENTREC_LOCK_TIMEOUT")); err == nil && v > 0 {
+			opts.LockTimeout = v
+		}
+	}
+	lock := flock.New(path + ".lock")
+	ctx, cancel := context.WithTimeout(context.Background(), opts.LockTimeout)
+	defer cancel()
+	ok, err := lock.TryLockContext(ctx, 20*time.Millisecond)
+	if err != nil || !ok {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+			return "", userErr("cannot create lock file %s.lock: %v", path, err)
+		}
+		return "", conflict("file %s is locked by another writer; retry", path)
+	}
+	defer lock.Unlock() //nolint:errcheck
+
+	old, err := os.ReadFile(path)
+	exists := err == nil
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && create:
+		old = nil
+	case errors.Is(err, fs.ErrNotExist):
+		return "", userErr("file %s does not exist", path)
+	case err != nil:
+		return "", internal(err)
+	}
+	d, err := parse(path, old)
+	if err != nil {
+		return "", err
+	}
+	out, err := fn(d)
+	if err != nil {
+		return "", err
+	}
+	data := d.Bytes()
+	if exists && bytes.Equal(data, old) {
+		return out, nil
+	}
+	if afterApply != nil {
+		afterApply(path)
+	}
+	// RN-30: detect edits made while we were working (editors ignore the lock).
+	cur, err := os.ReadFile(path)
+	switch {
+	case exists && err != nil:
+		return "", conflict("file %s changed since it was read; retry", path)
+	case exists && sha256.Sum256(cur) != sha256.Sum256(old):
+		return "", conflict("file %s changed since it was read; retry", path)
+	case !exists && err == nil:
+		return "", conflict("file %s was created by someone else meanwhile; retry", path)
+	}
+	if err := atomicWrite(path, data); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// atomicWrite writes to a temp file in the same directory, syncs it and
+// renames it over the destination (RN-28).
+func atomicWrite(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	mode := fs.FileMode(0o644)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp*")
+	if err != nil {
+		return internal(err)
+	}
+	name := tmp.Name()
+	cleanup := func() { _ = os.Remove(name) }
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		cleanup()
+		return internal(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		cleanup()
+		return internal(err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return internal(err)
+	}
+	_ = os.Chmod(name, mode)
+	if beforeRename != nil {
+		if err := beforeRename(); err != nil {
+			cleanup()
+			return internal(err)
+		}
+	}
+	// On Windows another program holding the file open can make the rename
+	// fail temporarily: retry with backoff for up to ~2s (plan D-6).
+	delay := 10 * time.Millisecond
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err = os.Rename(name, path)
+		if err == nil {
+			break
+		}
+		if runtime.GOOS != "windows" || time.Now().After(deadline) {
+			cleanup()
+			return conflict("cannot replace %s (is it open in another program?): %v", path, err)
+		}
+		time.Sleep(delay)
+		delay *= 2
+	}
+	if runtime.GOOS != "windows" {
+		if f, err := os.Open(dir); err == nil {
+			_ = f.Sync()
+			f.Close()
+		}
+	}
+	return nil
+}
