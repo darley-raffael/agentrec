@@ -1,0 +1,405 @@
+// Package schema compiles record descriptors into schemas and validates
+// documents against them.
+package schema
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/darley-raffael/agentrec/internal/rec"
+)
+
+// AgentFields holds the names of the fields with agentrec semantics
+// (RN-22..26, RN-32). Defaults can be overridden with %agentrec_* descriptors.
+type AgentFields struct {
+	CreatedBy, CreatedAt, UpdatedBy, UpdatedAt, Expires, Supersedes string
+}
+
+// DefaultAgentFields are used when the descriptor does not override them.
+var DefaultAgentFields = AgentFields{
+	CreatedBy: "Created_by", CreatedAt: "Created_at",
+	UpdatedBy: "Updated_by", UpdatedAt: "Updated_at",
+	Expires: "Expires", Supersedes: "Supersedes",
+}
+
+// Provenance returns the provenance field names (kept at the end of records).
+func (a AgentFields) Provenance() map[string]bool {
+	return map[string]bool{a.CreatedBy: true, a.CreatedAt: true, a.UpdatedBy: true, a.UpdatedAt: true}
+}
+
+// SizeRule is a compiled %size descriptor.
+type SizeRule struct {
+	Op string
+	N  int
+}
+
+func (s SizeRule) ok(n int) bool {
+	switch s.Op {
+	case "<":
+		return n < s.N
+	case "<=":
+		return n <= s.N
+	case ">":
+		return n > s.N
+	case ">=":
+		return n >= s.N
+	}
+	return n == s.N
+}
+
+// FieldInfo describes a field as seen in the data (used by describe and for
+// type inference when there is no %type).
+type FieldInfo struct {
+	Name     string
+	Count    int  // records that contain the field
+	Multi    bool // some record has the field more than once
+	MultiLn  bool // some value spans several lines
+	Distinct []string
+	TooMany  bool // more distinct values than kept in Distinct
+	Inferred string
+}
+
+const maxDistinct = 8
+
+// Schema is the compiled schema of a record set.
+type Schema struct {
+	Name        string
+	Key         string
+	Mandatory   []string
+	Prohibit    []string
+	Unique      []string
+	Singular    []string
+	Allowed     []string
+	Sort        []string
+	Auto        []string
+	Size        *SizeRule
+	Types       map[string]*Type
+	Doc         string
+	NotEnforced []string // descriptor fields preserved but not applied
+	Agent       AgentFields
+	Fields      []*FieldInfo // in display order
+	Records     int
+	Issues      []Issue // problems in the descriptor itself
+	declared    map[string]bool
+	line        int
+}
+
+// Field returns data statistics about a field, or nil.
+func (s *Schema) Field(name string) *FieldInfo {
+	for _, f := range s.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	return nil
+}
+
+// Known reports whether a field is declared or present in the data, or is an
+// agent field.
+func (s *Schema) Known(name string) bool {
+	if s.declared[name] || s.Field(name) != nil {
+		return true
+	}
+	a := s.Agent
+	switch name {
+	case a.CreatedBy, a.CreatedAt, a.UpdatedBy, a.UpdatedAt, a.Expires, a.Supersedes:
+		return true
+	}
+	return false
+}
+
+// Open reports whether the type has no declared fields and no records yet,
+// in which case writes may introduce any field.
+func (s *Schema) Open() bool { return len(s.declared) == 0 && s.Records == 0 }
+
+// FieldNames lists known field names (for error messages).
+func (s *Schema) FieldNames() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, f := range s.Fields {
+		add(f.Name)
+	}
+	var decl []string
+	for n := range s.declared {
+		decl = append(decl, n)
+	}
+	sort.Strings(decl)
+	for _, n := range decl {
+		add(n)
+	}
+	return out
+}
+
+// Kind returns the effective comparison kind of a field: the declared type
+// kind, or the inferred one.
+func (s *Schema) Kind(field string) string {
+	if t := s.Types[field]; t != nil {
+		if t.Numeric() {
+			return "number"
+		}
+		return t.Kind
+	}
+	if field == s.Agent.CreatedAt || field == s.Agent.UpdatedAt || field == s.Agent.Expires {
+		return "date"
+	}
+	if f := s.Field(field); f != nil {
+		switch f.Inferred {
+		case "int", "real":
+			return "number"
+		case "date":
+			return "date"
+		}
+	}
+	return "text"
+}
+
+var knownDescriptors = map[string]bool{
+	"%rec": true, "%key": true, "%type": true, "%typedef": true, "%mandatory": true,
+	"%unique": true, "%prohibit": true, "%allowed": true, "%singular": true, "%size": true,
+	"%sort": true, "%auto": true, "%doc": true,
+}
+
+func fieldList(v string) []string {
+	return strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == ',' })
+}
+
+// Compile builds the schema of a record set.
+func Compile(set *rec.RecordSet) *Schema {
+	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields,
+		declared: map[string]bool{}, Records: len(set.Records)}
+	if set.Descriptor != nil {
+		s.line = set.Descriptor.Line
+		s.compileDescriptor(set.Descriptor)
+	}
+	s.infer(set.Records)
+	return s
+}
+
+func (s *Schema) issue(rule, field, msg string, warning bool) {
+	s.Issues = append(s.Issues, Issue{Line: s.line, Type: s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning})
+}
+
+func (s *Schema) compileDescriptor(d *rec.Block) {
+	typedefs := map[string]string{}
+	var typeDecls []rec.Field
+	for _, f := range d.Fields() {
+		if f.Name == "%typedef" {
+			parts := strings.Fields(f.Value)
+			if len(parts) < 2 {
+				s.issue("%typedef", "", "%typedef needs a name and a type", false)
+				continue
+			}
+			typedefs[parts[0]] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f.Value), parts[0]))
+		}
+	}
+	var lookup func(name string, depth int) (*Type, error)
+	lookup = func(name string, depth int) (*Type, error) {
+		desc, ok := typedefs[name]
+		if !ok {
+			return nil, fmt.Errorf("unknown type %q", name)
+		}
+		if depth > 10 {
+			return nil, fmt.Errorf("typedef %q is recursive", name)
+		}
+		return parseType(desc, func(n string) (*Type, error) { return lookup(n, depth+1) })
+	}
+	declare := func(names ...string) {
+		for _, n := range names {
+			s.declared[n] = true
+		}
+	}
+	for _, f := range d.Fields() {
+		v := strings.TrimSpace(f.Value)
+		switch f.Name {
+		case "%rec", "%typedef":
+		case "%key":
+			s.Key = v
+			declare(v)
+		case "%mandatory":
+			s.Mandatory = append(s.Mandatory, fieldList(v)...)
+			declare(fieldList(v)...)
+		case "%prohibit":
+			s.Prohibit = append(s.Prohibit, fieldList(v)...)
+			declare(fieldList(v)...) // known, so writes get the "prohibited" message
+		case "%unique":
+			s.Unique = append(s.Unique, fieldList(v)...)
+			declare(fieldList(v)...)
+		case "%singular":
+			s.Singular = append(s.Singular, fieldList(v)...)
+			declare(fieldList(v)...)
+		case "%allowed":
+			s.Allowed = append(s.Allowed, fieldList(v)...)
+			declare(fieldList(v)...)
+		case "%sort":
+			s.Sort = append(s.Sort, fieldList(v)...)
+		case "%auto":
+			s.Auto = append(s.Auto, fieldList(v)...)
+			declare(fieldList(v)...)
+		case "%doc":
+			s.Doc = v
+		case "%size":
+			parts := strings.Fields(v)
+			op, num := "=", ""
+			switch len(parts) {
+			case 1:
+				num = parts[0]
+			case 2:
+				op, num = parts[0], parts[1]
+			}
+			n, err := strconv.Atoi(num)
+			if err != nil || !map[string]bool{"<": true, "<=": true, ">": true, ">=": true, "=": true}[op] {
+				s.issue("%size", "", "invalid %size; use e.g. '%size: <= 100'", false)
+				continue
+			}
+			s.Size = &SizeRule{Op: op, N: n}
+		case "%type":
+			typeDecls = append(typeDecls, f)
+		default:
+			if strings.HasPrefix(f.Name, "%agentrec_") {
+				s.agentDescriptor(f.Name, v)
+			} else if !knownDescriptors[f.Name] {
+				s.NotEnforced = append(s.NotEnforced, f.Name)
+			}
+		}
+	}
+	for _, f := range typeDecls {
+		v := strings.TrimSpace(f.Value)
+		sp := strings.IndexAny(v, " \t")
+		if sp < 0 {
+			s.issue("%type", "", fmt.Sprintf("%%type %q needs field names and a type", v), false)
+			continue
+		}
+		t, err := parseType(v[sp+1:], func(n string) (*Type, error) { return lookup(n, 0) })
+		for _, name := range strings.Split(v[:sp], ",") {
+			if err != nil {
+				s.issue("%type", name, err.Error(), false)
+				continue
+			}
+			s.Types[name] = t
+			declare(name)
+			if t.Kind == "regexp" && t.Re == nil {
+				s.issue("%type", name, fmt.Sprintf("pattern /%s/ is not supported by agentrec and will not be checked", t.ReSrc), true)
+			}
+		}
+	}
+}
+
+func (s *Schema) agentDescriptor(name, v string) {
+	if !rec.ValidFieldName(v) {
+		s.issue(name, "", fmt.Sprintf("%s must name a field", name), false)
+		return
+	}
+	switch name {
+	case "%agentrec_created_by":
+		s.Agent.CreatedBy = v
+	case "%agentrec_created_at":
+		s.Agent.CreatedAt = v
+	case "%agentrec_updated_by":
+		s.Agent.UpdatedBy = v
+	case "%agentrec_updated_at":
+		s.Agent.UpdatedAt = v
+	case "%agentrec_expires":
+		s.Agent.Expires = v
+	case "%agentrec_supersedes":
+		s.Agent.Supersedes = v
+	default:
+		s.issue(name, "", fmt.Sprintf("unknown agentrec descriptor %s", name), true)
+	}
+}
+
+func (s *Schema) infer(records []*rec.Block) {
+	byName := map[string]*FieldInfo{}
+	var order []string
+	for _, r := range records {
+		count := map[string]int{}
+		for _, f := range r.Fields() {
+			fi := byName[f.Name]
+			if fi == nil {
+				fi = &FieldInfo{Name: f.Name}
+				byName[f.Name] = fi
+				order = append(order, f.Name)
+			}
+			count[f.Name]++
+			if strings.Contains(f.Value, "\n") {
+				fi.MultiLn = true
+			}
+			if !fi.TooMany && !contains(fi.Distinct, f.Value) {
+				if len(fi.Distinct) == maxDistinct {
+					fi.TooMany = true
+				} else {
+					fi.Distinct = append(fi.Distinct, f.Value)
+				}
+			}
+			fi.Inferred = mergeKind(fi.Inferred, valueKind(f.Value))
+		}
+		for n, c := range count {
+			byName[n].Count++
+			if c > 1 {
+				byName[n].Multi = true
+			}
+		}
+	}
+	if s.Key != "" && byName[s.Key] != nil {
+		s.Fields = append(s.Fields, byName[s.Key])
+	}
+	for _, n := range order {
+		if n != s.Key {
+			s.Fields = append(s.Fields, byName[n])
+		}
+	}
+}
+
+func contains(xs []string, v string) bool {
+	for _, x := range xs {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func valueKind(v string) string {
+	switch {
+	case strings.Contains(v, "\n"):
+		return "text"
+	case v == "":
+		return ""
+	}
+	if c := v[0]; (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' { // cheap pre-check
+		if _, ok := ParseInt(v); ok {
+			return "int"
+		}
+		if _, ok := ParseReal(v); ok {
+			return "real"
+		}
+		if _, _, ok := ParseDate(v); ok {
+			return "date"
+		}
+	}
+	if l := strings.ToLower(v); l == "true" || l == "false" || l == "yes" || l == "no" {
+		return "bool"
+	}
+	return "line"
+}
+
+func mergeKind(a, b string) string {
+	switch {
+	case a == "" || a == b:
+		return b
+	case b == "":
+		return a
+	case (a == "int" && b == "real") || (a == "real" && b == "int"):
+		return "real"
+	case a == "text" || b == "text":
+		return "text"
+	}
+	return "line"
+}

@@ -1,0 +1,46 @@
+%rec: Task
+%key: Id
+%mandatory: Title
+%type: Status enum pending done (finished)
+%type: Points range 0 13
+%type: Due date
+%type: Owner,Reviewer rec Person
+%type: Code regexp /^[A-Z]{3}$/
+%type: Mail email
+%unique: Title
+%singular: Code
+%size: <= 3
+%constraint: Points > 0
+%agentrec_expires: Until
+%type: Blocks rec Task
+
+Id: t1
+Title: Write spec
+Status: pending
+Points: 5
+Owner: ana
+Code: ABC
+
+Id: t1
+Title: Duplicate key
+Title: Second title
+Status: doing
+Points: 20
+Owner: zeca
+Code: ABC
+Mail: not-an-email
+Due: Tue, 27 Nov 2026
+
+Id: t3
+Status: done
+Until: 2026-12-31
+
+Id: t4
+Title: Ok
+Until: 2026-12-31T23:00:00-03:00
+Code: abc
+
+%rec: Person
+%key: Login
+
+Login: ana

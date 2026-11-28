@@ -1,0 +1,280 @@
+package schema
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/darley-raffael/agentrec/internal/rec"
+)
+
+// Issue is a validation problem.
+type Issue struct {
+	Line    int
+	Type    string
+	Record  string // key value, or "" for descriptor/set-level issues
+	Field   string
+	Rule    string
+	Msg     string
+	Warning bool
+	ident   string // stable identity of the record (independent of line numbers)
+}
+
+func (i Issue) String() string {
+	var sb strings.Builder
+	if i.Warning {
+		sb.WriteString("warning: ")
+	}
+	if i.Line > 0 {
+		fmt.Fprintf(&sb, "line %d: ", i.Line)
+	}
+	if i.Type != "" {
+		sb.WriteString(i.Type)
+		if i.Record != "" {
+			sb.WriteString(" " + i.Record)
+		}
+		sb.WriteString(": ")
+	} else if i.Record != "" {
+		sb.WriteString("record " + i.Record + ": ")
+	}
+	if i.Field != "" {
+		sb.WriteString("field " + i.Field + ": ")
+	}
+	sb.WriteString(i.Msg)
+	return sb.String()
+}
+
+// Identity identifies an issue independently of line numbers, so that issues
+// before and after an edit can be compared (RN-7 all-or-nothing).
+func (i Issue) Identity() string {
+	return strings.Join([]string{i.Type, i.ident, i.Field, i.Rule, i.Msg}, "\x00")
+}
+
+// RecordLabel returns how a record is named in messages: its key value, or
+// "at line N".
+func RecordLabel(s *Schema, r *rec.Block) string {
+	if s.Key != "" {
+		if v, ok := r.Get(s.Key); ok {
+			return v
+		}
+	}
+	if r.Line > 0 {
+		return fmt.Sprintf("(record at line %d)", r.Line)
+	}
+	return "(new record)"
+}
+
+func recordIdent(r *rec.Block) string {
+	var sb strings.Builder
+	for _, f := range r.Fields() {
+		sb.WriteString(f.Name + "\x01" + f.Value + "\x02")
+	}
+	return sb.String()
+}
+
+// Result holds the validation of a whole document.
+type Result struct {
+	Issues  []Issue
+	Schemas map[string]*Schema
+	Sets    []*rec.RecordSet
+}
+
+// Errors returns only the non-warning issues.
+func (r *Result) Errors() []Issue {
+	var out []Issue
+	for _, i := range r.Issues {
+		if !i.Warning {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// Validate checks the whole document (RN-6, RN-8, RN-24..26).
+func Validate(d *rec.Document) *Result {
+	res := &Result{Schemas: map[string]*Schema{}, Sets: d.Sets()}
+	keys := map[string]map[string]bool{}
+	for _, set := range res.Sets {
+		s := Compile(set)
+		res.Schemas[set.Name] = s
+		res.Issues = append(res.Issues, s.Issues...)
+		if s.Key != "" {
+			ks := map[string]bool{}
+			for _, r := range set.Records {
+				if v, ok := r.Get(s.Key); ok {
+					ks[v] = true
+				}
+			}
+			keys[set.Name] = ks
+		}
+	}
+	for _, set := range res.Sets {
+		s := res.Schemas[set.Name]
+		res.Issues = append(res.Issues, validateSet(s, set, keys)...)
+	}
+	return res
+}
+
+func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool) []Issue {
+	var out []Issue
+	add := func(r *rec.Block, field, rule, msg string, warning bool) {
+		i := Issue{Type: s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning}
+		if r != nil {
+			i.Line, i.Record, i.ident = r.Line, RecordLabel(s, r), recordIdent(r)
+			if field != "" {
+				i.Line = r.FieldLine(field, nil)
+			}
+		} else {
+			i.Line = s.line
+		}
+		out = append(out, i)
+	}
+	allowed := map[string]bool{}
+	if len(s.Allowed) > 0 {
+		for _, n := range slices.Concat(s.Allowed, s.Mandatory, []string{s.Key}) {
+			allowed[n] = true
+		}
+	}
+	singularSeen := map[string]map[string]bool{}
+	keySeen := map[string]bool{}
+	for _, r := range set.Records {
+		count := map[string]int{}
+		for _, f := range r.Fields() {
+			count[f.Name]++
+		}
+		if s.Key != "" {
+			switch count[s.Key] {
+			case 0:
+				add(r, s.Key, "%key", "key field is missing", false)
+			case 1:
+				v, _ := r.Get(s.Key)
+				if keySeen[v] {
+					add(r, s.Key, "%key", fmt.Sprintf("duplicate key %q", v), false)
+				}
+				keySeen[v] = true
+			default:
+				add(r, s.Key, "%key", "key field appears more than once", false)
+			}
+		}
+		for _, m := range s.Mandatory {
+			if count[m] == 0 {
+				add(r, m, "%mandatory", "mandatory field is missing", false)
+			}
+		}
+		for _, p := range s.Prohibit {
+			if count[p] > 0 {
+				add(r, p, "%prohibit", "field is prohibited in this type", false)
+			}
+		}
+		for _, u := range s.Unique {
+			if count[u] > 1 {
+				add(r, u, "%unique", "field must appear at most once in a record", false)
+			}
+		}
+		if len(allowed) > 0 {
+			for name := range count {
+				if !allowed[name] {
+					add(r, name, "%allowed", "field is not in %allowed: "+strings.Join(s.Allowed, ", "), false)
+				}
+			}
+		}
+		for _, f := range r.Fields() {
+			if t := s.Types[f.Name]; t != nil {
+				if msg, warn := t.Check(f.Value); msg != "" {
+					add(r, f.Name, "%type", msg, warn)
+				}
+				if t.Kind == "rec" {
+					ks, ok := keys[t.Ref]
+					switch {
+					case !ok:
+						add(r, f.Name, "%type", fmt.Sprintf("reference not checked: type %s does not exist or has no %%key", t.Ref), true)
+					case !ks[f.Value]:
+						add(r, f.Name, "%type", fmt.Sprintf("%s %q does not exist", t.Ref, f.Value), false)
+					}
+				}
+			}
+			if slices.Contains(s.Singular, f.Name) {
+				if singularSeen[f.Name] == nil {
+					singularSeen[f.Name] = map[string]bool{}
+				}
+				if singularSeen[f.Name][f.Value] {
+					add(r, f.Name, "%singular", fmt.Sprintf("value %q is already used by another record", f.Value), false)
+				}
+				singularSeen[f.Name][f.Value] = true
+			}
+		}
+		if v, ok := r.Get(s.Agent.Expires); ok {
+			if _, zone, okd := ParseDate(v); !okd || !zone {
+				add(r, s.Agent.Expires, "expires", fmt.Sprintf("expiration %q must be a date and time with time zone, e.g. 2026-12-31T23:59:00-03:00", v), false)
+			}
+		}
+	}
+	if s.Size != nil && !s.Size.ok(len(set.Records)) {
+		add(nil, "", "%size", fmt.Sprintf("type has %d records; %%size requires %s %d", len(set.Records), s.Size.Op, s.Size.N), false)
+	}
+	out = append(out, validateSupersedes(s, set, keys[s.Name], add)...)
+	return out
+}
+
+func validateSupersedes(s *Schema, set *rec.RecordSet, keys map[string]bool,
+	add func(*rec.Block, string, string, string, bool)) []Issue {
+	field := s.Agent.Supersedes
+	next := map[string][]string{}
+	byKey := map[string]*rec.Block{}
+	for _, r := range set.Records {
+		targets := r.GetAll(field)
+		if len(targets) == 0 {
+			continue
+		}
+		if s.Key == "" {
+			add(r, field, "supersedes", "supersedes not checked: the type has no %key", true)
+			continue
+		}
+		k, _ := r.Get(s.Key)
+		byKey[k] = r
+		for _, target := range targets {
+			if !keys[target] {
+				add(r, field, "supersedes", fmt.Sprintf("superseded record %q does not exist", target), false)
+				continue
+			}
+			next[k] = append(next[k], target)
+		}
+	}
+	// cycle detection (DFS with colors), reported once per cycle entry point
+	const (
+		white = iota
+		grey
+		black
+	)
+	color := map[string]int{}
+	var visit func(k string) string
+	visit = func(k string) string {
+		color[k] = grey
+		for _, t := range next[k] {
+			switch color[t] {
+			case grey:
+				return t
+			case white:
+				if c := visit(t); c != "" {
+					return c
+				}
+			}
+		}
+		color[k] = black
+		return ""
+	}
+	starts := make([]string, 0, len(next))
+	for k := range next {
+		starts = append(starts, k)
+	}
+	sort.Strings(starts)
+	for _, k := range starts {
+		if color[k] == white {
+			if c := visit(k); c != "" {
+				add(byKey[k], field, "supersedes", fmt.Sprintf("supersedes cycle involving %q", c), false)
+			}
+		}
+	}
+	return nil
+}
