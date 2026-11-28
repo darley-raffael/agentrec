@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -19,12 +20,14 @@ type Table struct {
 	Fields  []string     // projection; nil = every field present in Records
 	IsList  func(field string) bool
 	Values  func(r *rec.Block, field string) []string // nil: one value per line
+	Nested  []string                                  // %agentrec_nested prefixes (JSON only)
 	// Expanded maps a reference field and one of its values to the
 	// referenced record (query expand); Extra holds those records grouped by
 	// type, rendered after the main table in recview and rec.
 	Expanded       map[string]map[string]*rec.Block
 	ExpandedList   map[string]func(field string) bool // lists of the referenced type
 	ExpandedValues map[string]func(r *rec.Block, field string) []string
+	ExpandedNested map[string][]string
 	Extra          []Table
 }
 
@@ -172,6 +175,36 @@ func typeOr(s string) string {
 	return s
 }
 
+// nest groups flattened fields Prefix_x into objects {"Prefix": {"x": ...}}
+// for the declared prefixes; a prefix declared inside another one becomes an
+// object inside the object. A plain field named like the prefix goes under
+// the key "_" (listas-e-objetos RN-6).
+func nest(m map[string]any, prefixes []string) map[string]any {
+	if len(prefixes) == 0 {
+		return m
+	}
+	ps := append([]string{}, prefixes...)
+	sort.Slice(ps, func(i, j int) bool { return len(ps[i]) > len(ps[j]) }) // inner first
+	for _, p := range ps {
+		obj := map[string]any{}
+		for k, v := range m {
+			switch {
+			case k == p:
+				obj["_"] = v
+			case strings.HasPrefix(k, p+"_"):
+				obj[strings.TrimPrefix(k, p+"_")] = v
+			default:
+				continue
+			}
+			delete(m, k)
+		}
+		if len(obj) > 0 {
+			m[p] = obj
+		}
+	}
+	return m
+}
+
 // object converts an expanded record to a JSON object; repeated fields are
 // arrays.
 func object(b *rec.Block, values func(*rec.Block, string) []string, isList func(string) bool) map[string]any {
@@ -207,7 +240,7 @@ func JSON(t Table) string {
 			vals := make([]any, 0, len(raw))
 			for _, v := range raw {
 				if b := t.Expanded[c][v]; b != nil {
-					vals = append(vals, object(b, t.ExpandedValues[c], t.ExpandedList[c]))
+					vals = append(vals, nest(object(b, t.ExpandedValues[c], t.ExpandedList[c]), t.ExpandedNested[c]))
 				} else {
 					vals = append(vals, v)
 				}
@@ -223,7 +256,7 @@ func JSON(t Table) string {
 				m[c] = vals[0]
 			}
 		}
-		recs = append(recs, m)
+		recs = append(recs, nest(m, t.Nested))
 	}
 	out := map[string]any{"type": typeOr(t.Type), "total": t.Total, "shown": len(t.Records), "records": recs}
 	b, _ := json.MarshalIndent(out, "", "  ")

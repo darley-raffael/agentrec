@@ -67,6 +67,9 @@ func describeSet(sb *strings.Builder, set *rec.RecordSet, s *schema.Schema) {
 			extra = append(extra, fmt.Sprintf("warning: %s is declared as a list (%%agentrec_list) and as %%unique", f))
 		}
 	}
+	for _, p := range s.Nested {
+		extra = append(extra, fmt.Sprintf("fields %s_* form the object %s in JSON output (filter and write with the flat names)", p, p))
+	}
 	if len(s.NotEnforced) > 0 {
 		extra = append(extra, "not enforced by agentrec: "+strings.Join(s.NotEnforced, ", "))
 	}

@@ -25,7 +25,7 @@
   - Verificação: CA-2 (escrita), CA-4 (escrita), CA-5, CA-6.
 
 ### Etapa 2 — objetos (commit)
-- [ ] 5. `%agentrec_nested` no JSON (aninhamento por prefixo, chave `_`) e no `describe` (RN-6
+- [x] 5. `%agentrec_nested` no JSON (aninhamento por prefixo, chave `_`) e no `describe` (RN-6
   a RN-8; D-4)
   - Verificação: CA-7, CA-8.
 

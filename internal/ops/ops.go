@@ -193,7 +193,7 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 		recs = recs[:limit]
 	}
 	tbl := render.Table{Type: t.set.Name, Total: total, Records: recs, Fields: req.Fields,
-		IsList: t.sc.IsList, Values: t.sc.Values}
+		IsList: t.sc.IsList, Values: t.sc.Values, Nested: t.sc.Nested}
 	if len(req.Expand) > 0 {
 		if err := t.expand(d, &tbl, req.Expand, env); err != nil {
 			return "", err

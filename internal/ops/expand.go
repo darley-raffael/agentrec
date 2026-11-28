@@ -48,6 +48,7 @@ func (t *target) expand(d *rec.Document, tbl *render.Table, fields []string, env
 	tbl.Expanded = map[string]map[string]*rec.Block{}
 	tbl.ExpandedList = map[string]func(string) bool{}
 	tbl.ExpandedValues = map[string]func(*rec.Block, string) []string{}
+	tbl.ExpandedNested = map[string][]string{}
 	extra := map[string]int{} // target identity -> index in tbl.Extra
 	seen := map[*rec.Block]bool{}
 	for _, f := range fields {
@@ -64,6 +65,7 @@ func (t *target) expand(d *rec.Document, tbl *render.Table, fields []string, env
 		sc := rt.sc
 		tbl.ExpandedList[f] = sc.IsList
 		tbl.ExpandedValues[f] = sc.Values
+		tbl.ExpandedNested[f] = sc.Nested
 		index := rt.byKey()
 		id := rt.file + "\x00" + rt.set.Name
 		m := map[string]*rec.Block{}
