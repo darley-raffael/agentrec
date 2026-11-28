@@ -1,0 +1,3 @@
+# fixtures and golden files are compared byte for byte
+testdata/** -text
+*.rec -text

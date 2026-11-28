@@ -1,0 +1,11 @@
+# binários e build
+/agentrec
+/agentrec.exe
+/dist/
+*.test
+*.out
+
+# segredos e ambientes
+.env
+.venv/
+__pycache__/
