@@ -1,0 +1,42 @@
+---
+title: agentrec
+description: Armazenamento em recfile e ferramentas (CLI e MCP) para agentes de IA.
+---
+
+# agentrec
+
+O agentrec guarda dados estruturados de agentes de IA em arquivos de texto compatíveis com o
+[GNU recutils](https://www.gnu.org/software/recutils/), legíveis por humanos e versionáveis no
+git. O agente não lê nem edita o arquivo diretamente: ele usa operações (`describe`, `query`,
+`count`, `insert`, `update`, `delete`, `validate`), pela linha de comando ou por um servidor MCP.
+
+Usos típicos: memória de agentes (fatos, decisões, preferências), tarefas e specs, glossários e
+catálogos, saídas estruturadas e configuração editada a quatro mãos por humanos e agentes.
+
+## Por que existe
+
+O benchmark do projeto mostrou que deixar o modelo ler o arquivo no contexto é caro e falha
+justamente nas perguntas mais comuns:
+
+| | Arquivo no contexto (JSON) | agentrec via MCP |
+|---|---:|---:|
+| Contagens e filtros (gpt-4.1) | 7% de acerto | 100% |
+| Edições em vários registros (gpt-4.1) | 50% | 100% |
+| Tokens por edição (gpt-4.1) | ~12.300 | ~1.900 |
+
+Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
+[validacao-benchmark.md](specs/arquivadas/2026-11-agentrec-mvp/anexos/validacao-benchmark.md).
+
+## Páginas
+
+- [Formato](formato.md): o arquivo, os descritores e o que o agentrec aplica.
+- [Operações](operacoes.md): CLI, servidor MCP, filtros e saída compacta (recview).
+- [Recursos para agentes](recursos-de-agente.md): proveniência, expiração e substituição.
+- [Desenvolvimento](desenvolvimento.md): testes, benchmark e release.
+
+## Histórico
+
+- MVP: spec, plano e tarefas arquivados em
+  [`specs/arquivadas/2026-11-agentrec-mvp`](specs/arquivadas/2026-11-agentrec-mvp/agentrec-mvp.spec.md).
+  Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
+  serem fechadas.
