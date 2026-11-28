@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -144,7 +145,8 @@ func TestCRLFPreserved(t *testing.T) { // CA-4
 	if strings.Count(string(data), "\n") != strings.Count(string(data), "\r\n") {
 		t.Fatalf("mixed line endings: %q", data)
 	}
-	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits; only check them elsewhere.
+	if st, _ := os.Stat(p); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("permissions not preserved: %v", st.Mode())
 	}
 	q := filepath.Join(t.TempDir(), "new.rec")
