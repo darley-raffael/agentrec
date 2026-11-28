@@ -171,3 +171,77 @@ func JSON(t Table) string {
 	b, _ := json.MarshalIndent(out, "", "  ")
 	return string(b) + "\n"
 }
+
+// Groups is an aggregate result: one row per group (aggregate RN-5).
+type Groups struct {
+	Type    string
+	Total   int // groups before limit
+	Cols    []string
+	Rows    [][]string
+	Numeric map[string]bool // columns rendered as JSON numbers
+}
+
+func (g Groups) header(sep string) string {
+	count := strconv.Itoa(g.Total)
+	if len(g.Rows) < g.Total {
+		count = fmt.Sprintf("%d/%d", len(g.Rows), g.Total)
+	}
+	return fmt.Sprintf("%s[%s]{%s}", typeOr(g.Type), count, strings.Join(g.Cols, sep))
+}
+
+// Recview renders the groups like the compact view of records.
+func (g Groups) Recview() string {
+	var sb strings.Builder
+	sb.WriteString(g.header("|") + "\n")
+	for _, row := range g.Rows {
+		for i, v := range row {
+			if i > 0 {
+				sb.WriteByte('|')
+			}
+			sb.WriteString(EscapeCell(v))
+		}
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+// Rec renders one block per group, "column: value".
+func (g Groups) Rec() string {
+	var parts []string
+	for _, row := range g.Rows {
+		var sb strings.Builder
+		for i, v := range row {
+			fmt.Fprintf(&sb, "%s: %s\n", g.Cols[i], strings.ReplaceAll(v, "\n", "\n+ "))
+		}
+		parts = append(parts, sb.String())
+	}
+	return fmt.Sprintf("# %s: %d of %d groups\n", typeOr(g.Type), len(g.Rows), g.Total) + strings.Join(parts, "\n")
+}
+
+// JSON renders {"type","total","shown","groups":[{column: value}]}; metric
+// columns are numbers, missing values are null.
+func (g Groups) JSON() string {
+	groups := make([]map[string]any, 0, len(g.Rows))
+	for _, row := range g.Rows {
+		m := map[string]any{}
+		for i, v := range row {
+			c := g.Cols[i]
+			switch {
+			case g.Numeric[c] && v == "":
+				m[c] = nil
+			case g.Numeric[c]:
+				if f, err := strconv.ParseFloat(v, 64); err == nil {
+					m[c] = json.Number(strconv.FormatFloat(f, 'f', -1, 64))
+					continue
+				}
+				m[c] = v
+			default:
+				m[c] = v
+			}
+		}
+		groups = append(groups, m)
+	}
+	out := map[string]any{"type": typeOr(g.Type), "total": g.Total, "shown": len(g.Rows), "groups": groups}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	return string(b) + "\n"
+}

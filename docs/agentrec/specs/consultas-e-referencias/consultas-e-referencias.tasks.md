@@ -17,12 +17,12 @@
   - Verificação: CA-13 em `schema` e `ops`.
 
 ### Etapa 2 — agregações (commit)
-- [ ] 2. `ops.Aggregate`: métricas, grupos (lista expande), ordenação, limite, recusas (RN-1 a
+- [x] 2. `ops.Aggregate`: métricas, grupos (lista expande), ordenação, limite, recusas (RN-1 a
   RN-6; D-1 a D-4)
   - Verificação: CA-1 a CA-6 em `ops`.
-- [ ] 3. Comando `aggregate` na CLI (`--group-by`, `-m`, `--sort`, `--limit`, `--format`)
+- [x] 3. Comando `aggregate` na CLI (`--group-by`, `-m`, `--sort`, `--limit`, `--format`)
   - Verificação: passos em `cli_test.go`.
-- [ ] 4. Ferramenta `aggregate` no MCP
+- [x] 4. Ferramenta `aggregate` no MCP
   - Verificação: CA-14 em `server_test.go`, com o mesmo resultado da CLI.
 
 ### Etapa 3 — referências (commit)

@@ -68,6 +68,8 @@ type Request struct {
 	Record            map[string]any
 	Set               map[string]any
 	Append            map[string]any
+	GroupBy           []string // aggregate
+	Metrics           []string // aggregate: "count", "sum:F", "avg:F", "min:F", "max:F"
 }
 
 type target struct {

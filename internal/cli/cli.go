@@ -71,10 +71,10 @@ func fileArg(cmd *cobra.Command, args []string) error {
 }
 
 type opts struct {
-	typ, fields, sortBy, format, actor, jsonRec string
-	limit                                       int
-	inclExp, inclSup, upsert                    bool
-	where, setRec, setF, appendF, unset         []string
+	typ, fields, sortBy, format, actor, jsonRec, groupBy string
+	limit                                                int
+	inclExp, inclSup, upsert                             bool
+	where, setRec, setF, appendF, unset, metrics         []string
 }
 
 func addTypeFlag(c *cobra.Command, o *opts) {
@@ -102,11 +102,9 @@ func (o *opts) request() (ops.Request, error) {
 		}
 		req.Where = append(req.Where, c)
 	}
-	for f := range strings.SplitSeq(o.fields, ",") {
-		if f = strings.TrimSpace(f); f != "" {
-			req.Fields = append(req.Fields, f)
-		}
-	}
+	req.Fields = splitFields(o.fields)
+	req.GroupBy = splitFields(o.groupBy)
+	req.Metrics = o.metrics
 	var err error
 	if req.Set, err = assignments(o.setF); err != nil {
 		return req, err
@@ -140,6 +138,16 @@ func (o *opts) request() (ops.Request, error) {
 		(*dest)[u] = nil
 	}
 	return req, nil
+}
+
+func splitFields(s string) []string {
+	var out []string
+	for f := range strings.SplitSeq(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func (o *opts) env() ops.Env {
@@ -220,6 +228,18 @@ func newRoot() *cobra.Command {
 	addTypeFlag(count, &o)
 	addWhereFlags(count, &o)
 
+	aggregate := readCmd("aggregate FILE", "Compute count, sum, avg, min or max, optionally per group",
+		"Metrics (-m, repeatable; default count): count, sum:FIELD, avg:FIELD, min:FIELD, max:FIELD.\n"+
+			"--group-by A,B computes them per combination of values (a list field gives one group per item).\n"+
+			"--sort takes a result column, e.g. --sort '-avg(Ficaram)'.\n\n"+condHelp, &o, ops.Aggregate)
+	addTypeFlag(aggregate, &o)
+	addWhereFlags(aggregate, &o)
+	aggregate.Flags().StringVar(&o.groupBy, "group-by", "", "comma-separated fields to group by")
+	aggregate.Flags().StringArrayVarP(&o.metrics, "metric", "m", nil, "count | sum:F | avg:F | min:F | max:F (repeatable)")
+	aggregate.Flags().StringVar(&o.sortBy, "sort", "", "result column; -COLUMN for descending (default: group values)")
+	aggregate.Flags().IntVar(&o.limit, "limit", 0, fmt.Sprintf("maximum groups (default %d)", ops.DefaultLimit))
+	aggregate.Flags().StringVar(&o.format, "format", "", "recview (default), rec or json")
+
 	insert := writeCmd("insert FILE", "Insert a record", writeHelp, true, &o, ops.Insert)
 	addTypeFlag(insert, &o)
 	insert.Flags().StringArrayVarP(&o.setRec, "set", "s", nil, "FIELD=VALUE (repeatable)")
@@ -283,7 +303,7 @@ func newRoot() *cobra.Command {
 		Run: func(cmd *cobra.Command, _ []string) { fmt.Fprintln(cmd.OutOrStdout(), "agentrec", Version) },
 	}
 
-	root.AddCommand(describe, query, count, insert, update, upsert, del, validate, mcpCmd, version)
+	root.AddCommand(describe, query, count, aggregate, insert, update, upsert, del, validate, mcpCmd, version)
 	return root
 }
 

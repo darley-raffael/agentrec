@@ -60,7 +60,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if strings.Join(names, ",") != "count,delete,describe,insert,query,update,upsert,validate" {
+	if strings.Join(names, ",") != "aggregate,count,delete,describe,insert,query,update,upsert,validate" {
 		t.Fatalf("tools: %v", names)
 	}
 
@@ -91,6 +91,10 @@ func TestTools(t *testing.T) {
 	}
 	if out, isErr = call(t, cs, "count", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "in", "value": []any{"low", "high"}}}}); isErr || out != "2" {
 		t.Fatalf("count in = %q", out)
+	}
+	// CA-14 (consultas-e-referencias): aggregate through MCP, same result as ops/CLI
+	if out, isErr = call(t, cs, "aggregate", map[string]any{"group_by": []any{"Confidence"}, "metrics": []any{"count"}}); isErr || out != "Fact[2]{Confidence|count}\nhigh|1\nlow|1\n" {
+		t.Fatalf("aggregate = %q", out)
 	}
 	if out, isErr = call(t, cs, "query", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "nin", "value": []any{"high"}}}, "fields": []any{"Id"}}); isErr || out != "Fact[1]{Id}\nf2\n" {
 		t.Fatalf("query nin = %q", out)

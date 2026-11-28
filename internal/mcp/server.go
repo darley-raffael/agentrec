@@ -41,6 +41,18 @@ type queryIn struct {
 	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
 }
 
+type aggregateIn struct {
+	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
+	Where   []query.Cond `json:"where,omitempty" jsonschema:"conditions, ANDed"`
+	Include []string     `json:"include,omitempty"`
+	GroupBy []string     `json:"group_by,omitempty" jsonschema:"fields to group by (a list field gives one group per item)"`
+	Metrics []string     `json:"metrics,omitempty" jsonschema:"count | sum:FIELD | avg:FIELD | min:FIELD | max:FIELD (default count)"`
+	Sort    string       `json:"sort,omitempty" jsonschema:"result column, e.g. -avg(Views); default: group values"`
+	Limit   int          `json:"limit,omitempty" jsonschema:"max groups (default 100)"`
+	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
+}
+
 type countIn struct {
 	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
 	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
@@ -213,6 +225,13 @@ func NewServer(files []string, version string) *sdk.Server {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
 			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Count(d, r, ops.Env{}) }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "aggregate", InputSchema: inputSchema[aggregateIn](single), Description: "Compute count, sum, avg, min or max over records matching where, optionally per group (group_by). Use it for totals, averages and comparisons between groups instead of adding values yourself."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in aggregateIn) (*sdk.CallToolResult, any, error) {
+			exp, sup := includes(in.Include)
+			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup,
+				GroupBy: in.GroupBy, Metrics: in.Metrics, Sort: in.Sort, Limit: in.Limit, Format: in.Format}
+			return result(s.read(in.File, func(d *rec.Document) (string, error) { return ops.Aggregate(d, r, ops.Env{}) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "insert", InputSchema: inputSchema[insertIn](single), Description: "Insert one record. Values are validated; provenance is automatic."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in insertIn) (*sdk.CallToolResult, any, error) {
