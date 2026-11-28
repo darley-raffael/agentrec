@@ -1,0 +1,142 @@
+package ops
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/schema"
+)
+
+const maxValueLen = 30
+
+// Describe summarizes the schema of every type (RN-11). It is meant to be
+// read by an agent at the start of a session, so it stays short.
+func Describe(d *rec.Document) string {
+	sets := d.Sets()
+	if len(sets) == 0 {
+		return "The file has no records yet. Use insert with a type name to create the first record.\n"
+	}
+	var sb strings.Builder
+	for i, set := range sets {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		describeSet(&sb, set, schema.Compile(set))
+	}
+	return sb.String()
+}
+
+func describeSet(sb *strings.Builder, set *rec.RecordSet, s *schema.Schema) {
+	name := set.Name
+	if name == "" {
+		name = "(untyped records)"
+	}
+	fmt.Fprintf(sb, "Type %s: %d records", name, s.Records)
+	if s.Key != "" {
+		fmt.Fprintf(sb, ", key %s", s.Key)
+	}
+	sb.WriteString(".")
+	if s.Doc != "" {
+		sb.WriteString(" " + s.Doc)
+	}
+	sb.WriteString("\nFields:\n")
+	seen := map[string]bool{}
+	for _, f := range s.Fields {
+		seen[f.Name] = true
+		sb.WriteString("- " + fieldLine(s, f.Name, f) + "\n")
+	}
+	for _, n := range s.FieldNames() {
+		if !seen[n] {
+			sb.WriteString("- " + fieldLine(s, n, nil) + "\n")
+		}
+	}
+	var extra []string
+	if len(s.Sort) > 0 {
+		extra = append(extra, "default sort: "+strings.Join(s.Sort, ", "))
+	}
+	if len(s.Allowed) > 0 {
+		extra = append(extra, "only these fields are allowed: "+strings.Join(s.Allowed, ", "))
+	}
+	if s.Size != nil {
+		extra = append(extra, fmt.Sprintf("number of records must be %s %d", s.Size.Op, s.Size.N))
+	}
+	if len(s.NotEnforced) > 0 {
+		extra = append(extra, "not enforced by agentrec: "+strings.Join(s.NotEnforced, ", "))
+	}
+	a := s.Agent
+	declaredOrUsed := func(field, def string) bool {
+		return field != def || s.Field(field) != nil || s.Types[field] != nil
+	}
+	// Explain expiration/supersession only when the type uses them (saves tokens).
+	if declaredOrUsed(a.Expires, schema.DefaultAgentFields.Expires) || declaredOrUsed(a.Supersedes, schema.DefaultAgentFields.Supersedes) {
+		extra = append(extra, fmt.Sprintf("%s (date-time with zone) hides expired records; %s (key of another record) hides the superseded one", a.Expires, a.Supersedes))
+	}
+	extra = append(extra, fmt.Sprintf("%s/%s/%s/%s are set automatically", a.CreatedBy, a.CreatedAt, a.UpdatedBy, a.UpdatedAt))
+	for _, e := range extra {
+		sb.WriteString(e + "\n")
+	}
+}
+
+func fieldLine(s *schema.Schema, name string, f *schema.FieldInfo) string {
+	var parts []string
+	kind := ""
+	if t := s.Types[name]; t != nil {
+		kind = t.Describe()
+	} else if f != nil {
+		kind = f.Inferred
+		if f.MultiLn {
+			kind = "multiline text"
+		}
+	}
+	if f != nil && f.Multi {
+		kind = "list of " + kind
+	}
+	if kind != "" {
+		parts = append(parts, kind)
+	}
+	required := name == s.Key
+	for _, m := range s.Mandatory {
+		required = required || m == name
+	}
+	switch {
+	case required:
+		parts = append(parts, "required")
+	case f == nil:
+		parts = append(parts, "no values yet")
+	case f.Count < s.Records:
+		parts = append(parts, fmt.Sprintf("in %d of %d", f.Count, s.Records))
+	}
+	for _, rule := range []struct {
+		list []string
+		word string
+	}{{s.Unique, "at most once per record"}, {s.Singular, "unique across records"}, {s.Auto, "auto-generated if omitted"}} {
+		for _, x := range rule.list {
+			if x == name {
+				parts = append(parts, rule.word)
+			}
+		}
+	}
+	if f != nil && showValues(s, name, f) {
+		parts = append(parts, "values: "+strings.Join(f.Distinct, ", "))
+	}
+	if len(parts) == 0 {
+		return name
+	}
+	return name + " (" + strings.Join(parts, "; ") + ")"
+}
+
+func showValues(s *schema.Schema, name string, f *schema.FieldInfo) bool {
+	if t := s.Types[name]; t != nil && t.Kind == "enum" {
+		return false
+	}
+	if name == s.Key || f.TooMany || len(f.Distinct) < 2 || f.MultiLn || f.Inferred == "real" || f.Inferred == "date" {
+		return false
+	}
+	for _, v := range f.Distinct {
+		if len(v) > maxValueLen {
+			return false
+		}
+	}
+	return true
+}

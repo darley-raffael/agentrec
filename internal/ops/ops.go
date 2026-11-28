@@ -1,0 +1,667 @@
+// Package ops implements the agentrec operations shared by the CLI and the
+// MCP server: describe, query, count, insert, update, delete and validate.
+// Operations work on an in-memory document; package store handles files.
+package ops
+
+import (
+	"crypto/rand"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/darley-raffael/agentrec/internal/agent"
+	"github.com/darley-raffael/agentrec/internal/query"
+	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/render"
+	"github.com/darley-raffael/agentrec/internal/schema"
+)
+
+// Exit/error codes (plan: CLI exit codes).
+const (
+	CodeUser     = 1 // usage or validation error
+	CodeConflict = 2 // file changed or locked; the caller may retry
+	CodeInternal = 3
+)
+
+// Error is an operation error with a code.
+type Error struct {
+	Code int
+	Msg  string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+func userErr(format string, a ...any) error {
+	return &Error{Code: CodeUser, Msg: fmt.Sprintf(format, a...)}
+}
+
+// DefaultLimit is the number of records returned by query when no limit is
+// given.
+const DefaultLimit = 100
+
+// Env carries the clock and the actor.
+type Env struct {
+	Now   func() time.Time
+	Actor string
+}
+
+func (e Env) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+// Request holds the parameters of every operation.
+type Request struct {
+	Type              string
+	Where             []query.Cond
+	Fields            []string
+	Sort              string
+	Limit             int
+	IncludeExpired    bool
+	IncludeSuperseded bool
+	Format            string // recview (default), rec, json
+	Record            map[string]any
+	Set               map[string]any
+	Append            map[string]any
+}
+
+type target struct {
+	set *rec.RecordSet
+	sc  *schema.Schema
+}
+
+func typeNames(sets []*rec.RecordSet) string {
+	var names []string
+	for _, s := range sets {
+		if s.Name == "" {
+			names = append(names, UntypedName)
+		} else {
+			names = append(names, s.Name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// resolve picks the record set for the request (RN-20).
+// UntypedName addresses records that come before any %rec descriptor.
+const UntypedName = "(untyped records)"
+
+func resolve(d *rec.Document, typ string) (*target, error) {
+	sets := d.Sets()
+	if typ == UntypedName {
+		for _, s := range sets {
+			if s.Name == "" {
+				return &target{s, schema.Compile(s)}, nil
+			}
+		}
+	}
+	if typ != "" {
+		for _, s := range sets {
+			if s.Name == typ {
+				return &target{s, schema.Compile(s)}, nil
+			}
+		}
+		if len(sets) == 0 {
+			return nil, userErr("type %q does not exist: the file has no records", typ)
+		}
+		return nil, userErr("type %q does not exist; types: %s", typ, typeNames(sets))
+	}
+	switch len(sets) {
+	case 0:
+		return nil, userErr("the file has no records")
+	case 1:
+		return &target{sets[0], schema.Compile(sets[0])}, nil
+	}
+	return nil, userErr("the file has several types; pass type (one of: %s)", typeNames(sets))
+}
+
+// hiddenHint explains when matching records exist but are hidden because they
+// are expired or superseded (RN-21).
+func (t *target) hiddenHint(req Request, env Env, shown int) string {
+	if req.IncludeExpired && req.IncludeSuperseded {
+		return ""
+	}
+	all := req
+	all.IncludeExpired, all.IncludeSuperseded = true, true
+	recs, err := t.selectRecords(all, env)
+	if err != nil || len(recs) == shown {
+		return ""
+	}
+	return fmt.Sprintf(" (%d more matching records are expired or superseded; include them to change them)", len(recs)-shown)
+}
+
+func (t *target) selectRecords(req Request, env Env) ([]*rec.Block, error) {
+	f, err := query.Compile(t.sc, req.Where)
+	if err != nil {
+		return nil, userErr("%s", err)
+	}
+	var out []*rec.Block
+	for _, r := range agent.Active(t.sc, t.set.Records, env.now(), req.IncludeExpired, req.IncludeSuperseded) {
+		if f.Match(r) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// Query runs a query and renders the result (RN-13, RN-14).
+func Query(d *rec.Document, req Request, env Env) (string, error) {
+	t, err := resolve(d, req.Type)
+	if err != nil {
+		return "", err
+	}
+	recs, err := t.selectRecords(req, env)
+	if err != nil {
+		return "", err
+	}
+	for _, f := range req.Fields {
+		if !t.sc.Known(f) {
+			return "", userErr("unknown field %q in fields; fields: %s", f, strings.Join(t.sc.FieldNames(), ", "))
+		}
+	}
+	keys := query.ParseSort(req.Sort)
+	if len(keys) == 0 {
+		for _, f := range t.sc.Sort {
+			keys = append(keys, query.SortKey{Field: f})
+		}
+	}
+	for _, k := range keys {
+		if !t.sc.Known(k.Field) {
+			return "", userErr("unknown sort field %q; fields: %s", k.Field, strings.Join(t.sc.FieldNames(), ", "))
+		}
+	}
+	query.Sort(t.sc, recs, keys)
+	total := len(recs)
+	limit := req.Limit
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	if len(recs) > limit {
+		recs = recs[:limit]
+	}
+	tbl := render.Table{Type: t.set.Name, Total: total, Records: recs, Fields: req.Fields,
+		IsList: func(f string) bool { fi := t.sc.Field(f); return fi != nil && fi.Multi }}
+	switch req.Format {
+	case "", "recview":
+		return render.Recview(tbl), nil
+	case "rec":
+		return render.Rec(tbl), nil
+	case "json":
+		return render.JSON(tbl), nil
+	}
+	return "", userErr("unknown format %q; use recview, rec or json", req.Format)
+}
+
+// Count returns the number of matching records (RN-15).
+func Count(d *rec.Document, req Request, env Env) (string, error) {
+	t, err := resolve(d, req.Type)
+	if err != nil {
+		return "", err
+	}
+	recs, err := t.selectRecords(req, env)
+	if err != nil {
+		return "", err
+	}
+	return strconv.Itoa(len(recs)), nil
+}
+
+// ---------- writes ----------
+
+func errorIdents(d *rec.Document) map[string]bool {
+	out := map[string]bool{}
+	for _, i := range schema.Validate(d).Errors() {
+		out[i.Identity()] = true
+	}
+	return out
+}
+
+// checkNoNewErrors enforces all-or-nothing writes (RN-7): the edited copy
+// is rejected if it has any validation error that the original did not have.
+// Errors that already existed in untouched records (e.g. hand edits) do not
+// block the write. The original is only validated when the copy has errors,
+// so the common case costs a single validation.
+func checkNoNewErrors(orig, edited *rec.Document) error {
+	errs := schema.Validate(edited).Errors()
+	if len(errs) == 0 {
+		return nil
+	}
+	before := errorIdents(orig)
+	var msgs []string
+	for _, i := range errs {
+		if !before[i.Identity()] {
+			i.Line = 0 // lines of the edited version are meaningless to the caller
+			msgs = append(msgs, i.String())
+		}
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	if len(msgs) > 10 {
+		msgs = append(msgs[:10], fmt.Sprintf("... and %d more", len(msgs)-10))
+	}
+	return userErr("nothing was written: %s", strings.Join(msgs, "; "))
+}
+
+func requireActor(env Env) error {
+	if strings.TrimSpace(env.Actor) == "" {
+		return userErr("actor is required for writes: pass --actor, set AGENTREC_ACTOR, or use an MCP client that sends its name")
+	}
+	return nil
+}
+
+// values flattens a JSON-ish value into recfile values.
+func values(v any) []string {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case []any:
+		var out []string
+		for _, e := range x {
+			out = append(out, query.ValueString(e))
+		}
+		return out
+	case []string:
+		return x
+	}
+	return []string{query.ValueString(v)}
+}
+
+// flatten expands nested objects into Parent_child fields.
+func flatten(m map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range m {
+		if sub, ok := v.(map[string]any); ok {
+			for k2, v2 := range flatten(sub) {
+				out[k+"_"+k2] = v2
+			}
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// convert normalizes and checks a value against the field type (RN-16).
+func convert(sc *schema.Schema, field, v string) (string, error) {
+	if err := rec.CheckValue(v); err != nil {
+		return "", userErr("field %s: %s", field, err)
+	}
+	t := sc.Types[field]
+	if t == nil {
+		if field == sc.Agent.Expires {
+			if _, zone, ok := schema.ParseDate(v); !ok || !zone {
+				return "", userErr("field %s: expiration must be a date and time with time zone, e.g. 2026-12-31T23:59:00-03:00", field)
+			}
+		}
+		return v, nil
+	}
+	switch t.Kind {
+	case "int", "range":
+		if n, ok := schema.ParseInt(v); ok && !strings.HasPrefix(strings.ToLower(strings.TrimLeft(v, "+-")), "0x") {
+			v = strconv.FormatInt(n, 10)
+		} else if f, okf := schema.ParseReal(v); okf && f == float64(int64(f)) {
+			v = strconv.FormatInt(int64(f), 10)
+		}
+	case "bool":
+		if b, ok := schema.ParseBool(v); ok && (v == "1" || v == "0") {
+			v = strconv.FormatBool(b)
+		}
+	case "date":
+		if _, _, ok := schema.ParseDate(v); !ok {
+			return "", userErr("field %s: %q is not a date; use ISO 8601, e.g. 2026-12-31 or 2026-12-31T23:59:00-03:00", field, v)
+		}
+	}
+	if msg, warn := t.Check(v); msg != "" && !warn {
+		return "", userErr("field %s: %s", field, msg)
+	}
+	return v, nil
+}
+
+func (t *target) checkWritable(field string, forUpdate bool) error {
+	if !rec.ValidFieldName(field) || strings.HasPrefix(field, "%") {
+		return userErr("invalid field name %q: use letters, digits and '_', starting with a letter", field)
+	}
+	if t.sc.Agent.Provenance()[field] {
+		return userErr("field %s is set automatically (provenance) and cannot be written", field)
+	}
+	if forUpdate && field == t.sc.Key && t.sc.Key != "" {
+		return nil
+	}
+	if t.set.Descriptor != nil && len(t.set.Records) > 0 && !t.sc.Known(field) {
+		return userErr("unknown field %q; fields of %s: %s (declare new fields in the %%rec descriptor first)",
+			field, labelOf(t.set), strings.Join(t.sc.FieldNames(), ", "))
+	}
+	return nil
+}
+
+func labelOf(s *rec.RecordSet) string {
+	if s.Name == "" {
+		return "this file"
+	}
+	return s.Name
+}
+
+func (t *target) convertAll(field string, vals []string) ([]string, error) {
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		c, err := convert(t.sc, field, v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// orderedKeys returns map keys in schema order, then alphabetically.
+func (t *target) orderedKeys(m map[string]any) []string {
+	rank := map[string]int{}
+	if t.sc.Key != "" {
+		rank[t.sc.Key] = 0
+	}
+	for i, f := range t.sc.Fields {
+		if _, ok := rank[f.Name]; !ok {
+			rank[f.Name] = i + 1
+		}
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		ri, oki := rank[keys[i]]
+		rj, okj := rank[keys[j]]
+		switch {
+		case oki && okj:
+			return ri < rj
+		case oki != okj:
+			return oki
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+
+// ensureAllowed adds provenance fields to %allowed when the descriptor
+// restricts fields, so the file stays valid for GNU recutils (RN-2).
+func (t *target) ensureAllowed() {
+	if len(t.sc.Allowed) == 0 || t.set.Descriptor == nil {
+		return
+	}
+	var missing []string
+	a := t.sc.Agent
+	for _, f := range []string{a.CreatedBy, a.CreatedAt, a.UpdatedBy, a.UpdatedAt} {
+		found := false
+		for _, x := range t.sc.Allowed {
+			found = found || x == f
+		}
+		if !found {
+			missing = append(missing, f)
+		}
+	}
+	if len(missing) > 0 {
+		t.set.Descriptor.Append("%allowed", []string{strings.Join(missing, " ")}, nil)
+	}
+}
+
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func (t *target) autoValue(field string, now time.Time) string {
+	if ty := t.sc.Types[field]; ty != nil {
+		switch ty.Kind {
+		case "uuid":
+			return newUUID()
+		case "date":
+			return now.Format(agent.TimeFormat)
+		}
+	}
+	var max int64
+	for _, r := range t.set.Records {
+		for _, v := range r.GetAll(field) {
+			if n, ok := schema.ParseInt(v); ok && n > max {
+				max = n
+			}
+		}
+	}
+	return strconv.FormatInt(max+1, 10)
+}
+
+func insert(d *rec.Document, req Request, env Env) (string, error) {
+	if err := requireActor(env); err != nil {
+		return "", err
+	}
+	if len(req.Record) == 0 {
+		return "", userErr("record is empty: pass the fields of the new record")
+	}
+	var t *target
+	if len(d.Sets()) == 0 {
+		if req.Type == "" {
+			return "", userErr("the file has no records yet: pass type to create the first record type")
+		}
+		if !rec.ValidFieldName(req.Type) {
+			return "", userErr("invalid type name %q", req.Type)
+		}
+		d.AppendDescriptor(req.Type)
+	}
+	t, err := resolve(d, req.Type)
+	if err != nil {
+		return "", err
+	}
+	fields := flatten(req.Record)
+	now := env.now()
+	var out []rec.Field
+	for _, k := range t.orderedKeys(fields) {
+		if err := t.checkWritable(k, false); err != nil {
+			return "", err
+		}
+		vals, err := t.convertAll(k, values(fields[k]))
+		if err != nil {
+			return "", err
+		}
+		for _, v := range vals {
+			out = append(out, rec.Field{Name: k, Value: v})
+		}
+	}
+	for _, a := range t.sc.Auto {
+		if _, given := fields[a]; !given {
+			out = append([]rec.Field{{Name: a, Value: t.autoValue(a, now)}}, out...)
+		}
+	}
+	r := rec.NewRecord(out)
+	if t.sc.Key != "" {
+		if _, ok := r.Get(t.sc.Key); !ok {
+			return "", userErr("key field %s is required", t.sc.Key)
+		}
+	}
+	agent.Stamp(t.sc, r, env.Actor, now, true)
+	t.ensureAllowed()
+	after := t.set.Descriptor
+	if n := len(t.set.Records); n > 0 {
+		after = t.set.Records[n-1]
+	}
+	d.InsertAfter(after, r)
+	return "inserted " + describeRecord(t.sc, r), nil
+}
+
+func describeRecord(sc *schema.Schema, r *rec.Block) string {
+	if sc.Key != "" {
+		if v, ok := r.Get(sc.Key); ok {
+			return v
+		}
+	}
+	return "1 record"
+}
+
+func summary(verb string, sc *schema.Schema, recs []*rec.Block) string {
+	n := len(recs)
+	word := "records"
+	if n == 1 {
+		word = "record"
+	}
+	s := fmt.Sprintf("%d %s %s", n, word, verb)
+	if sc.Key == "" || n == 0 {
+		return s
+	}
+	var ids []string
+	for i, r := range recs {
+		if i == 20 {
+			ids = append(ids, fmt.Sprintf("... (+%d)", n-20))
+			break
+		}
+		v, _ := r.Get(sc.Key)
+		ids = append(ids, v)
+	}
+	return s + ": " + strings.Join(ids, ", ")
+}
+
+func update(d *rec.Document, req Request, env Env) (string, error) {
+	if err := requireActor(env); err != nil {
+		return "", err
+	}
+	if len(req.Where) == 0 {
+		return "", userErr("update needs at least one condition in where (no update of all records without an explicit filter)")
+	}
+	if len(req.Set) == 0 && len(req.Append) == 0 {
+		return "", userErr("update needs set or append")
+	}
+	set, app := flatten(req.Set), flatten(req.Append)
+	for k := range set {
+		if _, both := app[k]; both {
+			return "", userErr("use set OR append for field %s, not both; append already creates the field when it is missing", k)
+		}
+	}
+	t, err := resolve(d, req.Type)
+	if err != nil {
+		return "", err
+	}
+	type change struct {
+		field string
+		vals  []string
+	}
+	var sets, apps []change
+	for _, k := range t.orderedKeys(set) {
+		if err := t.checkWritable(k, true); err != nil {
+			return "", err
+		}
+		vals, err := t.convertAll(k, values(set[k]))
+		if err != nil {
+			return "", err
+		}
+		sets = append(sets, change{k, vals})
+	}
+	for _, k := range t.orderedKeys(app) {
+		if err := t.checkWritable(k, true); err != nil {
+			return "", err
+		}
+		vals, err := t.convertAll(k, values(app[k]))
+		if err != nil {
+			return "", err
+		}
+		if len(vals) == 0 {
+			return "", userErr("append to %s needs at least one value", k)
+		}
+		apps = append(apps, change{k, vals})
+	}
+	recs, err := t.selectRecords(req, env)
+	if err != nil {
+		return "", err
+	}
+	hint := t.hiddenHint(req, env, len(recs))
+	tail := t.sc.Agent.Provenance()
+	now := env.now()
+	for _, r := range recs {
+		for _, c := range sets {
+			r.Set(c.field, c.vals, tail)
+		}
+		for _, c := range apps {
+			r.Append(c.field, c.vals, tail)
+		}
+		agent.Stamp(t.sc, r, env.Actor, now, false)
+	}
+	if len(recs) > 0 {
+		t.ensureAllowed()
+	}
+	return summary("updated", t.sc, recs) + hint, nil
+}
+
+func deleteRecords(d *rec.Document, req Request, env Env) (string, error) {
+	if len(req.Where) == 0 {
+		return "", userErr("delete needs at least one condition in where (no deletion of all records without an explicit filter)")
+	}
+	t, err := resolve(d, req.Type)
+	if err != nil {
+		return "", err
+	}
+	recs, err := t.selectRecords(req, env)
+	if err != nil {
+		return "", err
+	}
+	hint := t.hiddenHint(req, env, len(recs))
+	for _, r := range recs {
+		d.Remove(r)
+	}
+	return summary("deleted", t.sc, recs) + hint, nil
+}
+
+// Validate checks the whole document (RN-8). ok is false when there are
+// errors (warnings alone keep ok true).
+func Validate(d *rec.Document) (report string, ok bool) {
+	res := schema.Validate(d)
+	n := 0
+	for _, s := range res.Sets {
+		n += len(s.Records)
+	}
+	var lines []string
+	nerr := 0
+	for _, i := range res.Issues {
+		if !i.Warning {
+			nerr++
+		}
+		lines = append(lines, i.String())
+	}
+	head := fmt.Sprintf("%d records in %d types: %d errors, %d warnings", n, len(res.Sets), nerr, len(res.Issues)-nerr)
+	if len(lines) == 0 {
+		return head + "\n", true
+	}
+	return head + "\n" + strings.Join(lines, "\n") + "\n", nerr == 0
+}
+
+// atomically applies a write to a copy of the document and keeps it only if
+// the operation succeeds (RN-7: all or nothing).
+func atomically(d *rec.Document, fn func(*rec.Document, Request, Env) (string, error), req Request, env Env) (string, error) {
+	c := d.Clone()
+	out, err := fn(c, req, env)
+	if err != nil {
+		return "", err
+	}
+	if err := checkNoNewErrors(d, c); err != nil {
+		return "", err
+	}
+	*d = *c
+	return out, nil
+}
+
+// Insert creates a record (RN-16, RN-6 %auto, RN-22).
+func Insert(d *rec.Document, req Request, env Env) (string, error) {
+	return atomically(d, insert, req, env)
+}
+
+// Update changes matching records (RN-17, RN-18, RN-19).
+func Update(d *rec.Document, req Request, env Env) (string, error) {
+	return atomically(d, update, req, env)
+}
+
+// Delete removes matching records (RN-18, RN-19).
+func Delete(d *rec.Document, req Request, env Env) (string, error) {
+	return atomically(d, deleteRecords, req, env)
+}

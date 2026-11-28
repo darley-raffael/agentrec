@@ -1,0 +1,362 @@
+%rec: Fato
+%key: Id
+
+Id: f1
+Texto: A fila de eventos não suporta respostas curtas em pt-br para reduzir custo de infraestrutura.
+Fonte: usuario
+Confianca: media
+Criado: 2026-01-24
+Tags: infra
+Tags: preferência
+Tags: decisão
+
+Id: f2
+Texto: O usuário depende de valores monetários com duas casas decimais conforme combinado na reunião de planejamento.
+Fonte: agente
+Confianca: media
+Criado: 2026-02-25
+Tags: infra
+
+Id: f3
+Texto: A fila de eventos foi configurado com Go 1.23.
+Fonte: agente
+Confianca: alta
+Criado: 2026-07-13
+Tags: preferência
+Tags: infra
+
+Id: f4
+Texto: O portal do corretor prefere retries com backoff exponencial.
+Fonte: usuario
+Confianca: alta
+Criado: 2026-10-31
+
+Id: f5
+Texto: O portal do corretor depende de logs estruturados em JSON conforme combinado na reunião de planejamento.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-05-20
+
+Id: f6
+Texto: O agente de suporte evita nomes de branch com prefixo feat/ conforme combinado na reunião de planejamento.
++ O cálculo de prêmio não suporta testes de integração no CI conforme combinado na reunião de planejamento.
+Fonte: ferramenta
+Confianca: baixa
+Criado: 2026-02-14
+
+Id: f7
+Texto: O cálculo de prêmio migrou para cache em Redis conforme combinado na reunião de planejamento.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-11-07
+Tags: segurança
+
+Id: f8
+Texto: O serviço de pagamentos evita retries com backoff exponencial conforme combinado na reunião de planejamento.
+Fonte: agente
+Confianca: baixa
+Criado: 2026-03-01
+Tags: preferência
+
+Id: f9
+Texto: O agente de suporte foi configurado com valores monetários com duas casas decimais.
+Fonte: usuario
+Confianca: alta
+Criado: 2026-08-01
+Tags: dados
+Tags: segurança
+Tags: produto
+
+Id: f10
+Texto: O time de dados deixou de usar logs estruturados em JSON.
+Fonte: usuario
+Confianca: alta
+Criado: 2026-11-07
+
+Id: f11
+Texto: A fila de eventos exige nomes de branch com prefixo feat/.
+Fonte: ferramenta
+Confianca: alta
+Criado: 2026-05-24
+Tags: preferência
+
+Id: f12
+Texto: A fila de eventos foi configurado com tokens JWT de 15 minutos.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-09-13
+
+Id: f13
+Texto: O portal do corretor foi configurado com nomes de branch com prefixo feat/.
+Fonte: usuario
+Confianca: baixa
+Criado: 2026-03-05
+Tags: produto
+Tags: segurança
+Tags: decisão
+
+Id: f14
+Texto: O agente de suporte foi configurado com valores monetários com duas casas decimais.
++ O módulo de autenticação migrou para tokens JWT de 15 minutos conforme combinado na reunião de planejamento.
+Fonte: usuario
+Confianca: baixa
+Criado: 2026-05-07
+
+Id: f15
+Texto: A fila de eventos migrou para logs estruturados em JSON.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-02-20
+
+Id: f16
+Texto: O portal do corretor depende de retries com backoff exponencial.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-03-19
+Substitui: f1
+
+Id: f17
+Texto: O usuário usa deploy às sextas.
+Fonte: agente
+Confianca: media
+Criado: 2026-08-28
+Tags: segurança
+
+Id: f18
+Texto: O cálculo de prêmio depende de cache em Redis.
+Fonte: usuario
+Confianca: media
+Criado: 2026-05-16
+Substitui: f16
+
+Id: f19
+Texto: O usuário exige respostas curtas em pt-br.
+Fonte: agente
+Confianca: baixa
+Criado: 2026-01-13
+
+Id: f20
+Texto: O portal do corretor precisa de tokens JWT de 15 minutos.
+Fonte: agente
+Confianca: alta
+Criado: 2026-07-03
+Tags: infra
+Tags: segurança
+Tags: preferência
+
+Id: f21
+Texto: A API de clientes exige tokens JWT de 15 minutos desde a migração de março.
+Fonte: agente
+Confianca: baixa
+Criado: 2026-02-15
+Tags: decisão
+
+Id: f22
+Texto: A fila de eventos precisa de nomes de branch com prefixo feat/.
+Fonte: agente
+Confianca: alta
+Criado: 2026-02-19
+
+Id: f23
+Texto: O serviço de pagamentos usa retries com backoff exponencial.
+Fonte: agente
+Confianca: media
+Criado: 2026-05-14
+Tags: decisão
+
+Id: f24
+Texto: A API de clientes prefere Go 1.23 conforme combinado na reunião de planejamento.
+Fonte: usuario
+Confianca: media
+Criado: 2026-04-10
+
+Id: f25
+Texto: O usuário deixou de usar Go 1.23 para reduzir custo de infraestrutura.
+Fonte: agente
+Confianca: media
+Criado: 2026-09-05
+
+Id: f26
+Texto: O banco principal depende de Go 1.23.
+Fonte: ferramenta
+Confianca: alta
+Criado: 2026-02-26
+Tags: produto
+Tags: dados
+Tags: decisão
+Substitui: f4
+
+Id: f27
+Texto: O serviço de pagamentos migrou para logs estruturados em JSON.
+Fonte: ferramenta
+Confianca: alta
+Criado: 2026-11-27
+
+Id: f28
+Texto: O cálculo de prêmio evita retries com backoff exponencial desde a migração de março.
+Fonte: usuario
+Confianca: alta
+Criado: 2026-10-01
+Tags: produto
+
+Id: f29
+Texto: O agente de suporte prefere retries com backoff exponencial.
+Fonte: usuario
+Confianca: media
+Criado: 2026-01-12
+
+Id: f30
+Texto: A API de clientes usa datas no formato ISO 8601 por exigência do time de segurança.
+Fonte: agente
+Confianca: alta
+Criado: 2026-05-07
+Tags: infra
+Tags: segurança
+
+Id: f31
+Texto: O cálculo de prêmio prefere PostgreSQL 16.
++ O serviço de pagamentos depende de logs estruturados em JSON desde a migração de março.
+Fonte: ferramenta
+Confianca: alta
+Criado: 2026-04-13
+Substitui: f24
+
+Id: f32
+Texto: O portal do corretor migrou para nomes de branch com prefixo feat/ desde a migração de março.
+Fonte: usuario
+Confianca: alta
+Criado: 2026-01-16
+Tags: segurança
+
+Id: f33
+Texto: O portal do corretor prefere PostgreSQL 16 conforme combinado na reunião de planejamento.
+Fonte: usuario
+Confianca: baixa
+Criado: 2026-03-17
+Tags: preferência
+
+Id: f34
+Texto: O usuário foi configurado com respostas curtas em pt-br.
+Fonte: ferramenta
+Confianca: baixa
+Criado: 2026-07-18
+Tags: segurança
+Tags: produto
+
+Id: f35
+Texto: O cálculo de prêmio evita nomes de branch com prefixo feat/ conforme combinado na reunião de planejamento.
+Fonte: ferramenta
+Confianca: baixa
+Criado: 2026-08-03
+
+Id: f36
+Texto: O módulo de autenticação foi configurado com valores monetários com duas casas decimais.
+Fonte: usuario
+Confianca: baixa
+Criado: 2026-03-24
+Tags: decisão
+Substitui: f27
+
+Id: f37
+Texto: O módulo de autenticação migrou para retries com backoff exponencial conforme combinado na reunião de planejamento.
+Fonte: usuario
+Confianca: media
+Criado: 2026-07-02
+Tags: dados
+Tags: produto
+
+Id: f38
+Texto: O usuário migrou para cache em Redis.
+Fonte: ferramenta
+Confianca: alta
+Criado: 2026-09-04
+Tags: segurança
+
+Id: f39
+Texto: O usuário foi configurado com deploy às sextas conforme combinado na reunião de planejamento.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-04-30
+
+Id: f40
+Texto: O time de dados depende de logs estruturados em JSON conforme combinado na reunião de planejamento.
++ O módulo de autenticação migrou para PostgreSQL 16.
+Fonte: agente
+Confianca: media
+Criado: 2026-04-06
+Tags: segurança
+Tags: produto
+Tags: preferência
+
+Id: f41
+Texto: O serviço de pagamentos usa datas no formato ISO 8601.
+Fonte: agente
+Confianca: alta
+Criado: 2026-09-30
+Tags: produto
+Tags: dados
+Tags: segurança
+
+Id: f42
+Texto: A API de clientes depende de retries com backoff exponencial.
+Fonte: ferramenta
+Confianca: baixa
+Criado: 2026-10-04
+
+Id: f43
+Texto: O cálculo de prêmio foi configurado com retries com backoff exponencial por exigência do time de segurança.
+Fonte: agente
+Confianca: alta
+Criado: 2026-04-27
+Tags: preferência
+Tags: infra
+Tags: dados
+
+Id: f44
+Texto: O time de dados migrou para testes de integração no CI para reduzir custo de infraestrutura.
+Fonte: agente
+Confianca: media
+Criado: 2026-08-10
+
+Id: f45
+Texto: O cálculo de prêmio prefere cache em Redis.
+Fonte: agente
+Confianca: alta
+Criado: 2026-06-30
+Tags: dados
+Tags: decisão
+
+Id: f46
+Texto: O agente de suporte usa Go 1.23 conforme combinado na reunião de planejamento.
+Fonte: usuario
+Confianca: baixa
+Criado: 2026-08-19
+
+Id: f47
+Texto: A API de clientes exige cache em Redis.
+Fonte: usuario
+Confianca: media
+Criado: 2026-11-24
+Substitui: f2
+
+Id: f48
+Texto: O cálculo de prêmio evita nomes de branch com prefixo feat/.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-08-02
+
+Id: f49
+Texto: O portal do corretor usa retries com backoff exponencial.
+Fonte: agente
+Confianca: baixa
+Criado: 2026-07-15
+Tags: decisão
+Tags: dados
+Tags: produto
+
+Id: f50
+Texto: A fila de eventos usa logs estruturados em JSON por exigência do time de segurança.
+Fonte: ferramenta
+Confianca: media
+Criado: 2026-07-12
+Tags: produto
