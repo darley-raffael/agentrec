@@ -358,17 +358,32 @@ func Compile(set *rec.RecordSet) *Schema {
 	s.infer(set.Records)
 	s.checkDocs()
 	s.checkDerived()
-	for _, f := range s.Sort { // sort-invalido RN-2
-		if !s.Known(f) {
+	known := s.Sort[:0] // sort-invalido RN-2: unknown fields warn and are dropped
+	for _, f := range s.Sort {
+		if s.Known(f) {
+			known = append(known, f)
+		} else {
 			s.issue("%sort", f, fmt.Sprintf("%%sort field %s is not a field of %s; it is ignored", f, s.Name), true)
 		}
 	}
+	s.Sort = known
 	return s
 }
 
 func (s *Schema) issue(rule, field, msg string, warning bool) {
-	s.Issues = append(s.Issues, Issue{Line: s.line, Type: s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning})
+	s.issueAt(s.line, rule, field, msg, warning)
 }
+
+// issueAt reports a descriptor problem at a given line (0 = the descriptor's).
+func (s *Schema) issueAt(line int, rule, field, msg string, warning bool) {
+	if line == 0 {
+		line = s.line
+	}
+	s.Issues = append(s.Issues, Issue{Line: line, Type: s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning})
+}
+
+// fieldListDescriptors take a list of field names separated by blanks.
+var fieldListDescriptors = map[string]bool{"%mandatory": true, "%prohibit": true, "%unique": true, "%singular": true, "%allowed": true, "%sort": true, "%auto": true}
 
 func (s *Schema) compileDescriptor(d *rec.Block) {
 	typedefs := map[string]string{}
@@ -399,8 +414,12 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 			s.declared[n] = true
 		}
 	}
+	sortSeen := false
 	for _, f := range d.Fields() {
 		v := strings.TrimSpace(f.Value)
+		if fieldListDescriptors[f.Name] && strings.Contains(v, ",") {
+			s.issueAt(d.FieldLine(f.Name, &f.Value), f.Name, "", fmt.Sprintf("%s separates field names with spaces; GNU recutils refuses the commas in %q", f.Name, v), true)
+		}
 		switch f.Name {
 		case "%rec", "%typedef":
 		case "%key":
@@ -422,13 +441,21 @@ func (s *Schema) compileDescriptor(d *rec.Block) {
 			s.Allowed = append(s.Allowed, fieldList(v)...)
 			declare(fieldList(v)...)
 		case "%sort":
-			for _, f := range fieldList(v) {
-				if !rec.ValidFieldName(f) { // e.g. -data (sort-invalido RN-1)
-					name := strings.TrimLeft(f, "-+")
-					s.issue("%sort", name, fmt.Sprintf("%%sort value %q is not a field name: %%sort only sorts ascending; for descending order, query with --sort -%s (MCP sort: \"-%s\")", f, name, name), false)
+			if sortSeen {
+				s.issueAt(d.FieldLine(f.Name, &f.Value), "%sort", "", "only one %sort is allowed (GNU recutils refuses a second one); the fields are added to the first", true)
+			}
+			sortSeen = true
+			for _, name := range fieldList(v) {
+				if rec.ValidFieldName(name) {
+					s.Sort = append(s.Sort, name)
 					continue
 				}
-				s.Sort = append(s.Sort, f)
+				// e.g. -data (sort-invalido RN-1)
+				msg := fmt.Sprintf("%%sort value %q is not a field name", name)
+				if rest := strings.TrimPrefix(name, "-"); rest != name && rec.ValidFieldName(rest) {
+					msg += fmt.Sprintf(": %%sort only sorts ascending; for descending order, query with --sort -%s (MCP sort: \"-%s\")", rest, rest)
+				}
+				s.issueAt(d.FieldLine(f.Name, &f.Value), "%sort", strings.TrimLeft(name, "-+"), msg, false)
 			}
 		case "%auto":
 			s.Auto = append(s.Auto, fieldList(v)...)

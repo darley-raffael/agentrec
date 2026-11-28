@@ -52,5 +52,7 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
   [`specs/arquivadas/2026-11-derivados-e-formatos`](specs/arquivadas/2026-11-derivados-e-formatos/derivados-e-formatos.spec.md).
 - `agentrec import` e `agentrec upgrade`:
   [`specs/arquivadas/2026-11-import-e-upgrade`](specs/arquivadas/2026-11-import-e-upgrade/import-e-upgrade.spec.md).
+- `%sort` inválido (#12):
+  [`specs/arquivadas/2026-11-sort-invalido`](specs/arquivadas/2026-11-sort-invalido/sort-invalido.spec.md).
   Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
   serem fechadas.

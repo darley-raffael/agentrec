@@ -25,6 +25,14 @@ inequívoca.
 - RN-4: A dica do `describe` deixa claro que a ordenação descendente é um parâmetro da consulta e
   que o `%sort` só ordena de forma ascendente.
 
+## Casos de borda
+
+- `+data`, `data-x`: erro "não é nome de campo", sem a dica de ordem descendente.
+- O erro aponta a linha do `%sort`.
+- `%sort` misto (`nada data`): ordena por `data`; o `describe` mostra só `data`.
+- Vírgulas em listas de campos (`%sort: data,chave`, `%mandatory: a, b`) e um segundo `%sort`:
+  aviso, porque o GNU recusa.
+
 ## Critérios de aceite
 
 - CA-1 (RN-1): `%sort: -data` dá erro no `validate`, citando `--sort -data`.
@@ -40,3 +48,12 @@ inequívoca.
 ## Perguntas em aberto
 
 Nenhuma.
+
+## Rastreabilidade
+
+| Regra | Critério | Teste |
+|---|---|---|
+| RN-1 | CA-1 | `internal/ops/docs_test.go` › `TestInvalidSort`, `TestInvalidSortReviewFixes` (linha, `+data`, `data-x`) |
+| RN-2 | CA-2 | `TestInvalidSort`; `TestInvalidSortReviewFixes` (`describe` coerente) |
+| RN-3 | CA-3 | `TestInvalidSort` (ordem do arquivo com 3 registros, misto ordena por `data`, `--sort nada` recusado, escrita não bloqueada) |
+| RN-4 | CA-4 | `TestSortHint` |

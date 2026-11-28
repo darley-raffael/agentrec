@@ -11,6 +11,10 @@
 - D-3: Texto da dica: "no default sort: results come in file order; for the most recent first,
   query with --sort -Campo (MCP sort: "-Campo"); %sort in the schema only sorts ascending".
 
+- D-4: Correções da revisão (2026-11-28): o schema guarda em `Sort` só campos conhecidos (o
+  `describe` e o `query` concordam); a dica de ordem descendente só para `-campo`; erro na linha
+  do `%sort`; avisos para vírgula em listas de campos e `%sort` repetido, que o GNU recusa.
+
 ## Ordem de construção
 
 1. Schema (RN-1, RN-2) e `query` (RN-3).

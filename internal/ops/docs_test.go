@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/darley-raffael/agentrec/internal/query"
+	"github.com/darley-raffael/agentrec/internal/rec"
 )
 
 func TestFieldAndValueDocs(t *testing.T) { // escritas-e-esquema RN-3, RN-4
@@ -68,7 +69,7 @@ func TestDocsReviewFixes(t *testing.T) {
 }
 
 func TestInvalidSort(t *testing.T) { // sort-invalido RN-1 to RN-3
-	body := "%rec: F\n%type: data date\n%sort: -data\n\nchave: a\ndata: 2026-02-01\nstatus: x\n\nchave: b\ndata: 2026-01-01\nstatus: x\n"
+	body := "%rec: F\n%type: data date\n%sort: -data\n\nchave: a\ndata: 2026-02-01\nstatus: x\n\nchave: b\ndata: 2026-01-01\nstatus: x\n\nchave: c\ndata: 2026-03-01\nstatus: x\n"
 	d := doc(t, body)
 	// CA-1
 	rep, ok := Validate(d, Env{})
@@ -76,7 +77,7 @@ func TestInvalidSort(t *testing.T) { // sort-invalido RN-1 to RN-3
 		t.Fatalf("validate:\n%s", rep)
 	}
 	// CA-3: the query still works (file order)
-	if out, err := Query(d, Request{Where: []query.Cond{w("status", "eq", "x")}, Fields: []string{"chave"}}, env()); err != nil || out != "F[2]{chave}\na\nb\n" {
+	if out, err := Query(d, Request{Where: []query.Cond{w("status", "eq", "x")}, Fields: []string{"chave"}}, env()); err != nil || out != "F[3]{chave}\na\nb\nc\n" { // file order, not descending
 		t.Fatalf("query: %q %v", out, err)
 	}
 	// CA-2 and CA-3: an unknown field warns and is skipped; the next one sorts
@@ -84,7 +85,7 @@ func TestInvalidSort(t *testing.T) { // sort-invalido RN-1 to RN-3
 	if rep, ok := Validate(d, Env{}); !ok || !strings.Contains(rep, "%sort field nada is not a field of F; it is ignored") {
 		t.Fatalf("unknown field:\n%s", rep)
 	}
-	if out, err := Query(d, Request{Fields: []string{"chave"}}, env()); err != nil || out != "F[2]{chave}\nb\na\n" { // sorted by data
+	if out, err := Query(d, Request{Fields: []string{"chave"}}, env()); err != nil || out != "F[3]{chave}\nb\na\nc\n" { // sorted by data
 		t.Fatalf("query with unknown %%sort: %q %v", out, err)
 	}
 	_, err := Query(d, Request{Sort: "nada"}, env())
@@ -92,5 +93,37 @@ func TestInvalidSort(t *testing.T) { // sort-invalido RN-1 to RN-3
 	// a write to a file with the bad %sort is not blocked (the error already existed)
 	if _, err := Insert(doc(t, body), Request{Record: map[string]any{"chave": "c", "data": "2026-03-01", "status": "y"}}, env()); err != nil {
 		t.Fatalf("write blocked by a pre-existing %%sort error: %v", err)
+	}
+}
+
+func TestInvalidSortReviewFixes(t *testing.T) {
+	base := "%rec: F\n%type: data date\nSORT\n\nchave: a\ndata: 2026-02-01\n\nchave: b\ndata: 2026-01-01\n"
+	with := func(sortLines string) *rec.Document { return doc(t, strings.Replace(base, "SORT", sortLines, 1)) }
+	// the error points at the %sort line; the descending hint only for -field
+	rep, _ := Validate(with("%sort: -data"), Env{})
+	if !strings.Contains(rep, "line 3: F: field data:") {
+		t.Fatalf("line:\n%s", rep)
+	}
+	for _, v := range []string{"+data", "data-x"} {
+		rep, ok := Validate(with("%sort: "+v), Env{})
+		if ok || strings.Contains(rep, "descending") || !strings.Contains(rep, "is not a field name") {
+			t.Fatalf("%s:\n%s", v, rep)
+		}
+	}
+	// describe agrees with query: an unknown field is not shown as the default sort
+	desc := Describe(with("%sort: nada"))
+	if strings.Contains(desc, "default sort: nada") || !strings.Contains(desc, "no default sort") {
+		t.Fatalf("describe:\n%s", desc)
+	}
+	if desc := Describe(with("%sort: nada data")); !strings.Contains(desc, "default sort: data\n") {
+		t.Fatalf("describe mixed:\n%s", desc)
+	}
+	// commas and a second %sort: warnings (GNU refuses them)
+	rep, _ = Validate(with("%sort: data,chave\n%mandatory: chave, data"), Env{})
+	if strings.Count(rep, "GNU recutils refuses the commas") != 2 {
+		t.Fatalf("commas:\n%s", rep)
+	}
+	if rep, _ := Validate(with("%sort: data\n%sort: chave"), Env{}); !strings.Contains(rep, "only one %sort is allowed") {
+		t.Fatalf("two %%sort:\n%s", rep)
 	}
 }

@@ -6,12 +6,16 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+## [0.3.1] - 2026-11-28
+
 ### Corrigido
 
 - `%sort` com valor que não é nome de campo (como `-data`) passava no `validate` e fazia todo
   `query` falhar; agora é erro de esquema com a explicação, e o `query` o ignora. Campo de `%sort`
   inexistente é aviso. A dica de ordenação do `describe` deixa claro que `--sort -campo` é
   parâmetro da consulta (#12).
+- O `validate` avisa vírgulas em listas de campos (`%sort: a,b`, `%mandatory: a, b`) e um segundo
+  `%sort`, que o GNU recutils recusa.
 
 ## [0.3.0] - 2026-11-28
 
@@ -83,7 +87,8 @@ Primeira versão.
 - Trava de arquivo e gravação atômica; códigos de saída para erro de uso, conflito e erro interno.
 - Binários para linux, macOS e windows (amd64 e arm64).
 
-[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.3.0...HEAD
+[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/darley-raffael/agentrec/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/darley-raffael/agentrec/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/darley-raffael/agentrec/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/darley-raffael/agentrec/releases/tag/v0.1.0
