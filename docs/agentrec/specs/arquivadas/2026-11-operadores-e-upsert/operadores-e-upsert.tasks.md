@@ -4,8 +4,8 @@
 > Plano: [operadores-e-upsert.plan.md](operadores-e-upsert.plan.md).
 
 ## Onde parei
-- Última tarefa concluída: 8 (etapa do `upsert` completa, aguardando revisão e commit).
-- Próxima ação: tarefa 9 (documentação).
+- Última tarefa concluída: 10 (spec fechada e arquivada).
+- Próxima ação: nenhuma; a migração do canal-curiosidades é outra tarefa.
 - Notas:
   - Tarefa 4: `-w 'Area in'` sem valor cai na mensagem genérica "operator in needs a value" do
     parser; `-w 'Area in ,'` dá "needs at least one value". Os dois recusam, como pede o CA-6.
@@ -45,10 +45,10 @@
 - [x] 8. Ferramenta `upsert` no MCP, com descrição para o modelo (cobre RN-14)
   - Verificação: `go test ./internal/mcp` com criação e alteração, e o arquivo final igual ao
     produzido pela CLI para a mesma entrada (CA-17).
-- [ ] 9. Documentação: `docs/agentrec/operacoes.md` (oito operações, tabela de operadores,
+- [x] 9. Documentação: `docs/agentrec/operacoes.md` (oito operações, tabela de operadores,
   exemplos da CLI) e a frase "sete operações" do `README.md` e do `index.md`, se houver
   - Verificação: os exemplos da documentação rodados à mão contra um arquivo de teste.
-- [ ] 10. Fechamento: rastreabilidade RN/CA → teste na spec, revisão contra a spec com
+- [x] 10. Fechamento: rastreabilidade RN/CA → teste na spec, revisão contra a spec com
   subagente, proposta de promoção para a doc viva e arquivamento da pasta.
   - Verificação: tabela completa; nenhuma RN sem teste ou justificativa.
 

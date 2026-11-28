@@ -81,6 +81,8 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"count", f, "-w", "Status nin done"}, 0, "1"},
 		{[]string{"query", f, "-w", "Id <= t1", "-f", "Id"}, 0, "Task[1]{Id}\nt1\n"},
 		{[]string{"count", f, "-w", "Status in"}, 1, "operator in needs a value"},
+		{[]string{"query", "--help"}, 0, "'Status nin done'"},                                                  // RN-7
+		{[]string{"count", f, "-w", "Status like x"}, 1, "use =, !=, in, nin, ~ (contains), has, word, >, >="}, // RN-7
 		{[]string{"count", f, "-w", "Status in ,"}, 1, "needs at least one value"},
 		{[]string{"query", f, "--format", "json", "-w", "Id = t2", "-f", "Title"}, 0, `"Title": "Code\nit"`},
 		{[]string{"update", f, "-w", "Id = t2", "-s", "Status=pending"}, 0, "1 record updated"}, // -s shorthand
@@ -95,6 +97,8 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"describe", fk}, 0, "Type Task: 1 records"},
 		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Tags=x", "--unset", "Tags"}, 1, "use -s/--json OR --unset for field Tags"},
 		{[]string{"upsert", fk, "--json", `{"Id":"t3","Status":"doing"}`}, 0, "updated t3"},
+		{[]string{"upsert", fk, "--json", `{"Id":"t4"}`, "-s", "Id=t5"}, 1, "use --json OR -s/--set"},
+		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Nope=1"}, 1, `unknown field "Nope"`}, // CA-16
 		{[]string{"delete", fk, "-w", "Id = t3"}, 0, "1 record deleted"},
 		{[]string{"delete", f, "-w", "Id = t2"}, 0, "1 record deleted"},
 		{[]string{"validate", f}, 0, "1 records in 1 types: 0 errors"},

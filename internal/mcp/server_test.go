@@ -98,6 +98,12 @@ func TestTools(t *testing.T) {
 	if out, isErr = call(t, cs, "count", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "in", "value": []any{"xpto"}}}}); !isErr || !strings.Contains(out, "allowed: high, low") {
 		t.Fatalf("enum check in = %q", out)
 	}
+	if out, isErr = call(t, cs, "count", map[string]any{"where": []any{map[string]any{"field": "Confidence", "op": "in", "value": []any{}}}}); !isErr || !strings.Contains(out, "at least one value") {
+		t.Fatalf("empty in = %q", out) // CA-6
+	}
+	if out, isErr = call(t, cs, "count", map[string]any{"where": []any{map[string]any{"field": "Text", "op": "eq", "value": []any{"x"}}}}); !isErr || !strings.Contains(out, "use in/nin") {
+		t.Fatalf("array on eq = %q", out)
+	}
 	out, isErr = call(t, cs, "update", map[string]any{"where": []any{map[string]any{"field": "Id", "op": "eq", "value": "f1"}},
 		"set": map[string]any{"Text": "x"}, "append": map[string]any{"Text": "y"}})
 	if !isErr || !strings.Contains(out, "use set OR append") {

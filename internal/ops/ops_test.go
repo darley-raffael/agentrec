@@ -392,7 +392,7 @@ func TestUpsert(t *testing.T) { // RN-8 to RN-13
 	if err != nil || out != "inserted t9" { // CA-11
 		t.Fatalf("create: %q %v", out, err)
 	}
-	if !strings.Contains(string(d.Bytes()), "Id: t9\nTitle: New\nStatus: doing\nCreated_by: agent:test") {
+	if !strings.Contains(string(d.Bytes()), "Id: t9\nTitle: New\nStatus: doing\nCreated_by: agent:test\nCreated_at: 2026-11-27T15:04:05-03:00\n") {
 		t.Fatalf("created record:\n%s", d.Bytes())
 	}
 	out, err = Upsert(d, Request{Record: map[string]any{"Id": "t1", "Status": "done"}}, env())
@@ -454,5 +454,11 @@ func TestUpsertEdges(t *testing.T) {
 	}
 	if got := string(d.Bytes()); strings.Count(got, "Id: x1") != 1 || !strings.Contains(got, "Obs: p") {
 		t.Fatalf("expired:\n%s", got)
+	}
+	// CA-15: a superseded record too
+	d = doc(t, "%rec: N\n%key: Id\n%type: Supersedes rec N\n\nId: x1\nObs: o\n\nId: x2\nObs: new\nSupersedes: x1\n")
+	out, err = Upsert(d, Request{Record: map[string]any{"Id": "x1", "Obs": "p"}}, env())
+	if err != nil || out != "updated x1 (it was expired or superseded and stays hidden)" {
+		t.Fatalf("superseded: %q %v", out, err)
 	}
 }

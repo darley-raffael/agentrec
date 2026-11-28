@@ -133,6 +133,9 @@ func TestCompileErrors(t *testing.T) {
 		`is a date; use ISO 8601`:                           {"Due", "lt", "tomorrow"},
 		`"xpto" is not allowed for Env; allowed: dev, prod`: {"Env", "in", []any{"prod", "xpto"}}, // CA-5
 		`needs at least one value`:                          {"Env", "nin", []any{}},              // CA-6
+		`operator eq on Text takes one value; use in/nin`:   {"Text", "eq", []any{"c"}},
+		`value "" is not allowed for Env`:                   {"Env", "ne", ""},
+		`value "" is not allowed for Env; allowed`:          {"Env", "in", []any{""}},
 		`values must be text, numbers or booleans`:          {"Env", "in", []any{[]any{"a"}}},
 		`"x" is not a number`:                               {"Port", "gte", "x"},
 		`ISO 8601`:                                          {"Due", "lte", "tomorrow"},
@@ -147,20 +150,21 @@ func TestCompileErrors(t *testing.T) {
 
 func TestParseCLI(t *testing.T) {
 	cases := map[string]Cond{
-		"Status = pending":       {"Status", "eq", "pending"},
-		"Port > 1000":            {"Port", "gt", "1000"},
-		"Tags has infra":         {"Tags", "contains", "infra"},
-		"Text ~ 'redis cache'":   {"Text", "contains", "redis cache"},
-		"Text word CI":           {"Text", "word", "CI"},
-		"Due missing":            {"Due", "missing", nil},
-		"Title = Write the spec": {"Title", "eq", "Write the spec"},
-		"Port >= 10":             {"Port", "gte", "10"},
-		"Port <= 10":             {"Port", "lte", "10"},
-		"Port lte 10":            {"Port", "lte", "10"},
-		"Area in visual, camera": {"Area", "in", []any{"visual", "camera"}},
-		"Status nin descartada":  {"Status", "nin", []any{"descartada"}},
-		`Obs in "a\,b",c`:        {"Obs", "in", []any{"a,b", "c"}}, // CA-9
-		"Text = a,b":             {"Text", "eq", "a,b"},            // only in/nin split
+		"Status = pending":          {"Status", "eq", "pending"},
+		"Port > 1000":               {"Port", "gt", "1000"},
+		"Tags has infra":            {"Tags", "contains", "infra"},
+		"Text ~ 'redis cache'":      {"Text", "contains", "redis cache"},
+		"Text word CI":              {"Text", "word", "CI"},
+		"Due missing":               {"Due", "missing", nil},
+		"Title = Write the spec":    {"Title", "eq", "Write the spec"},
+		"Port >= 10":                {"Port", "gte", "10"},
+		"Port <= 10":                {"Port", "lte", "10"},
+		"Port lte 10":               {"Port", "lte", "10"},
+		"Area in visual, camera":    {"Area", "in", []any{"visual", "camera"}},
+		"Status nin descartada":     {"Status", "nin", []any{"descartada"}},
+		`Obs in "a\,b",c`:           {"Obs", "in", []any{"a,b", "c"}},          // CA-9
+		"Text = a,b":                {"Text", "eq", "a,b"},                     // only in/nin split
+		`Area in "visual","camera"`: {"Area", "in", []any{"visual", "camera"}}, // quotes per item
 	}
 	for in, want := range cases {
 		got, err := ParseCLI(in)

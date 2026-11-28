@@ -8,7 +8,7 @@ description: Armazenamento em recfile e ferramentas (CLI e MCP) para agentes de 
 O agentrec guarda dados estruturados de agentes de IA em arquivos de texto compatíveis com o
 [GNU recutils](https://www.gnu.org/software/recutils/), legíveis por humanos e versionáveis no
 git. O agente não lê nem edita o arquivo diretamente: ele usa operações (`describe`, `query`,
-`count`, `insert`, `update`, `delete`, `validate`), pela linha de comando ou por um servidor MCP.
+`count`, `insert`, `update`, `upsert`, `delete`, `validate`), pela linha de comando ou por um servidor MCP.
 
 Usos típicos: memória de agentes (fatos, decisões, preferências), tarefas e specs, glossários e
 catálogos, saídas estruturadas e configuração editada a quatro mãos por humanos e agentes.
@@ -38,5 +38,7 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
 
 - MVP: spec, plano e tarefas arquivados em
   [`specs/arquivadas/2026-11-agentrec-mvp`](specs/arquivadas/2026-11-agentrec-mvp/agentrec-mvp.spec.md).
+- Operadores `in`, `nin`, `>=`, `<=` e operação `upsert`, para substituir o protótipo `.kv` de um
+  projeto real: [`specs/arquivadas/2026-11-operadores-e-upsert`](specs/arquivadas/2026-11-operadores-e-upsert/operadores-e-upsert.spec.md).
   Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
   serem fechadas.

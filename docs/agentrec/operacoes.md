@@ -5,7 +5,7 @@ description: CLI, servidor MCP, filtros e a saída compacta recview.
 
 # Operações
 
-As sete operações existem na CLI e no servidor MCP, com o mesmo comportamento: as duas
+As oito operações existem na CLI e no servidor MCP, com o mesmo comportamento: as duas
 interfaces chamam o mesmo código (`internal/ops`).
 
 | Operação | O que faz |
@@ -15,11 +15,17 @@ interfaces chamam o mesmo código (`internal/ops`).
 | `count` | Só a quantidade de registros. Use em toda pergunta do tipo "quantos". |
 | `insert` | Cria um registro, convertendo os valores para os tipos declarados. |
 | `update` | `set` substitui valores (`null`/`--unset` remove o campo); `append` acrescenta a uma lista e a cria se não existir. Usar os dois no mesmo campo é recusado. |
+| `upsert` | Grava um registro pela chave: cria se a chave não existe; se existe, altera só os campos enviados (`null`/`--unset` remove) e mantém os outros. Responde `inserted <chave>` ou `updated <chave>`. |
 | `delete` | Remove registros. |
 | `validate` | Confere o arquivo inteiro, inclusive o que foi editado à mão, e lista os problemas com a linha. |
 
 `update` e `delete` exigem ao menos uma condição. Quando o arquivo tem mais de um tipo, as
 operações exigem o tipo.
+
+`upsert` exige `%key` no tipo e o valor da chave no registro; `%auto` não gera a chave nele. A
+chave é procurada também entre registros expirados e substituídos (criar outro com a mesma chave
+violaria `%key`), e a resposta avisa quando o registro alterado estava oculto. Enviar só a chave
+de um registro existente é recusado ("nothing to change").
 
 ## Condições
 
@@ -28,12 +34,15 @@ As condições combinam com E.
 | Operador (MCP) | CLI | Significado |
 |---|---|---|
 | `eq` / `ne` | `=` / `!=` | Igual / diferente, comparando pelo tipo declarado (número como número, data como data). Em listas: contém / não contém o item. |
+| `in` / `nin` | `in` / `nin` | Igual a algum / a nenhum dos valores, com a mesma comparação do `eq`. No MCP, o valor é um array; na CLI, valores separados por vírgula (`\,` para uma vírgula literal). Em listas: contém algum / nenhum dos itens. Registro sem o campo casa com `nin`. |
 | `contains` | `~` ou `has` | Em texto: substring, sem diferenciar maiúsculas. Em listas: o item inteiro. |
 | `word` | `word` | Palavra inteira (`CI` não casa com "exigência"). |
 | `gt` / `lt` | `>` / `<` | Maior / menor, pelo tipo. |
+| `gte` / `lte` | `>=` / `<=` | Maior ou igual / menor ou igual, pelo tipo. |
 | `missing` / `present` | `missing` / `present` | Campo ausente / presente. |
 
-Um valor fora de um `enum` é recusado já no filtro, com a lista de valores permitidos.
+Um valor fora de um `enum` é recusado já no filtro, com a lista de valores permitidos; em
+`in`/`nin`, cada valor é conferido.
 
 ## Saída compacta (recview)
 
@@ -57,8 +66,10 @@ ausente.
 agentrec describe memoria.rec
 agentrec query memoria.rec -w 'Confidence = high' -w 'Tags has infra' -f Id,Text --sort -Created --limit 20
 agentrec count memoria.rec -w 'Expires missing'
+agentrec query memoria.rec -w 'Confidence in high,medium' -w 'Created >= 2026-11-01' -w 'Tags nin rascunho'
 agentrec insert memoria.rec -t Fact -s Id=f51 -s 'Text=Usuário prefere pt-br' -s Tags=preferencia --actor agent:suporte
 agentrec update memoria.rec -w 'Id = f51' --append Tags=idioma --actor agent:suporte
+agentrec upsert memoria.rec -s Id=f51 -s Confidence=high --unset Expires --actor agent:suporte
 agentrec delete memoria.rec -w 'Id = f51'
 agentrec validate memoria.rec
 agentrec completion fish | source        # autocompletar (bash, zsh, fish, powershell)

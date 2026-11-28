@@ -35,8 +35,9 @@ Objetivo: acrescentar os operadores `in`, `nin` (não está em), `>=` e `<=` aos
   ou data inválida num campo de data, é recusado, como em `>` e `<`.
 - RN-6: Os operadores têm o mesmo nome na CLI e no MCP: `in` e `nin`. Na CLI, os valores vêm
   separados por vírgula (`-w 'Area in visual,camera'`, `-w 'Status nin descartada,hipotese'`);
-  espaços em volta de cada valor são ignorados e `\,` representa uma vírgula dentro de um
-  valor. No MCP, o valor é um array.
+  espaços em volta de cada valor são ignorados, aspas em volta de cada valor são removidas e `\,`
+  representa uma vírgula dentro de um valor. No MCP, o valor é um array; nos outros operadores,
+  um array é recusado com a indicação de usar `in`/`nin`.
 - RN-7: Os operadores novos aparecem na ajuda da CLI, nas mensagens de operador desconhecido e
   no esquema das ferramentas do MCP.
 
@@ -76,6 +77,7 @@ Objetivo: acrescentar os operadores `in`, `nin` (não está em), `>=` e `<=` aos
 - `upsert` que tenta mudar a chave: impossível por construção, porque a chave enviada é a que
   identifica o registro.
 - Arquivo com vários tipos e sem `-t`/`type`: recusado, como nas outras operações.
+- `--json` junto com `-s` no mesmo comando: recusado (antes, `-s` era ignorado sem aviso).
 
 ## Critérios de aceite
 
@@ -126,3 +128,31 @@ Objetivo: acrescentar os operadores `in`, `nin` (não está em), `>=` e `<=` aos
 ## Perguntas em aberto
 
 Nenhuma.
+
+## Rastreabilidade
+
+| Regra | Critério | Teste |
+|---|---|---|
+| RN-1 | CA-1 | `internal/query/query_test.go` › `TestOperators` (`Env in [dev prod]`, `Env in [prod]`) |
+| RN-1 | CA-2 | `internal/query/query_test.go` › `TestOperators` (`Tags in [data nope]`) |
+| RN-1 | CA-3 | `internal/query/query_test.go` › `TestOperators` (`Port in ["0443", 80]`) |
+| RN-2 | CA-4 | `internal/query/query_test.go` › `TestOperators` (`Tags nin [infra]` casa o registro sem `Tags`); `internal/mcp/server_test.go` › `TestTools` (`nin`) |
+| RN-3 | CA-5 | `internal/query/query_test.go` › `TestCompileErrors` (`"xpto" is not allowed`, valor vazio em `ne` e `in`); `internal/mcp/server_test.go` › `TestTools` |
+| RN-4 | CA-6 | `internal/query/query_test.go` › `TestCompileErrors` (array vazio), `TestParseCLI` (`Area in`, `Area in ,`); `internal/cli/cli_test.go` › `TestEndToEnd`; `internal/mcp/server_test.go` › `TestTools` (array vazio) |
+| RN-5 | CA-7, CA-8 | `internal/query/query_test.go` › `TestOperators` (`Port gte/lte`, `Due gte/lte`, lista), `TestCompileErrors` (número e data inválidos); `internal/cli/cli_test.go` › `TestEndToEnd` (`Id <= t1`) |
+| RN-6 | CA-9 | `internal/query/query_test.go` › `TestParseCLI` (`Obs in "a\,b",c`, `Area in "visual","camera"`, `Text = a,b` não divide), `TestCompileErrors` (array em `eq`); `internal/mcp/server_test.go` › `TestTools` (array em `eq`) |
+| RN-6, RN-7 | CA-10 | `internal/mcp/server_test.go` › `TestTools` (esquema com `in`/`nin`/`gte`/`lte`/`array`; `in` com array); `internal/cli/cli_test.go` › `TestEndToEnd` (ajuda e mensagem de operador desconhecido) |
+| RN-8, RN-13 | CA-11 | `internal/ops/ops_test.go` › `TestUpsert` (criação) |
+| RN-9, RN-13 | CA-12 | `internal/ops/ops_test.go` › `TestUpsert` (alteração mantém os outros campos) |
+| RN-9 | CA-13 | `internal/ops/ops_test.go` › `TestUpsertEdges` (lista substituída, `null` remove) |
+| RN-10 | CA-14 | `internal/ops/ops_test.go` › `TestUpsert` (sem chave, chave com dois valores), `TestUpsertEdges` (sem `%key`, `%auto`, arquivo vazio) |
+| RN-11 | CA-15 | `internal/ops/ops_test.go` › `TestUpsertEdges` (registros expirado e substituído alterados, sem duplicata) |
+| RN-12 | CA-16 | `internal/ops/ops_test.go` › `TestUpsert` (enum, campo desconhecido, sem ator, obrigatório na criação, arquivo inalterado); `internal/cli/cli_test.go` › `TestEndToEnd` (código 1 sem ator e com campo desconhecido) |
+| RN-14 | CA-17 | `internal/cli/cli_test.go` › `TestEndToEnd` (passos `upsert`, `--unset`, `--json` com `-s` recusado); `internal/mcp/server_test.go` › `TestUpsert` (mesmo arquivo que `store.Write` + `ops.Upsert`, o caminho da CLI depois do parse das flags) |
+
+Também coberto: normalização da chave pelo tipo (D-5) em `TestUpsertEdges`, e "nothing to change"
+em `TestUpsert`.
+
+Limitação conhecida, fora desta spec: quando o próprio `upsert` (ou `update`) torna o registro
+expirado, a resposta não avisa que ele passou a ficar oculto; o aviso da RN-11 só aparece quando
+o registro já estava oculto antes da escrita.

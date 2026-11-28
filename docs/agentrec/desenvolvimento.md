@@ -14,7 +14,7 @@ description: Estrutura do código, testes, benchmark e release.
 | `internal/schema` | Descritores, tipos e validação. |
 | `internal/query` | Condições, filtro e ordenação. |
 | `internal/agent` | Proveniência, expiração e substituição. |
-| `internal/ops` | As 7 operações. Escritas trabalham numa cópia e só a aproveitam se não surgir erro novo. |
+| `internal/ops` | As 8 operações. Escritas trabalham numa cópia e só a aproveitam se não surgir erro novo. |
 | `internal/render` | Saídas recview, rec e json. |
 | `internal/store` | Leitura, trava, verificação de conflito e gravação atômica. |
 | `internal/cli` | CLI (Cobra). |

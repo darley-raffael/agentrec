@@ -50,7 +50,8 @@ func ParseCLI(s string) (Cond, error) {
 		return Cond{}, fmt.Errorf("condition %q: unknown operator %q; use =, !=, in, nin, ~ (contains), has, word, >, >=, <, <=, missing, present", s, opTok)
 	}
 	value = strings.TrimSpace(value)
-	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+	list := op == "in" || op == "nin" // quotes are removed per item by splitList
+	if !list && len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
 		value = value[1 : len(value)-1]
 	}
 	c := Cond{Field: field, Op: op}
@@ -59,12 +60,12 @@ func ParseCLI(s string) (Cond, error) {
 			return Cond{}, fmt.Errorf("condition %q: operator %s needs a value", s, opTok)
 		}
 		c.Value = value
-		if op == "in" || op == "nin" {
-			list := splitList(value)
-			if len(list) == 0 {
+		if list {
+			items := splitList(value)
+			if len(items) == 0 {
 				return Cond{}, fmt.Errorf("condition %q: operator %s needs at least one value, e.g. 'Area %s a,b'", s, opTok, opTok)
 			}
-			c.Value = list
+			c.Value = items
 		}
 	}
 	return c, nil
@@ -167,11 +168,19 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 			}
 			cc.values = vals
 		} else {
+			switch c.Value.(type) {
+			case []any, []string, map[string]any:
+				return nil, fmt.Errorf("operator %s on %s takes one value; use in/nin for several values", c.Op, c.Field)
+			}
 			cc.value = ValueString(c.Value)
 		}
 		if t := s.Types[c.Field]; t != nil && t.Kind == "enum" && slices.Contains([]string{"eq", "ne", "in", "nin"}, c.Op) {
-			for _, v := range append([]string{cc.value}, cc.values...) {
-				if v != "" && !slices.Contains(t.Enum, v) {
+			check := cc.values
+			if c.Op == "eq" || c.Op == "ne" {
+				check = []string{cc.value}
+			}
+			for _, v := range check {
+				if !slices.Contains(t.Enum, v) {
 					return nil, fmt.Errorf("value %q is not allowed for %s; allowed: %s", v, c.Field, strings.Join(t.Enum, ", "))
 				}
 			}

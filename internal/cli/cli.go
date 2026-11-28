@@ -104,6 +104,9 @@ func (o *opts) request() (ops.Request, error) {
 	if req.Append, err = assignments(o.appendF); err != nil {
 		return req, err
 	}
+	if o.jsonRec != "" && len(o.setRec) > 0 {
+		return req, userErr("use --json OR -s/--set for the record, not both")
+	}
 	if o.jsonRec != "" {
 		if err := json.Unmarshal([]byte(o.jsonRec), &req.Record); err != nil {
 			return req, userErr("--json must be a JSON object: %v", err)

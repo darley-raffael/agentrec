@@ -77,6 +77,15 @@ desses tipos.
 - D-7: Na CLI, `--unset` do `upsert` vira entradas `nil` em `Request.Record`, e não em
   `Request.Set`. Assim, a operação recebe um único mapa, como no MCP. O conflito entre `-s` e
   `--unset` no mesmo campo é recusado na CLI, como no `update`.
+- D-9: Correções da revisão contra a spec (2026-11-28).
+  - Na CLI, `in`/`nin` não removem as aspas do valor inteiro antes de dividir; as aspas saem de
+    cada item (`'Area in "visual","camera"'`).
+  - A checagem de enum confere `value` em `eq`/`ne` e `values` em `in`/`nin`, sem pular o valor
+    vazio (antes, `ne ""` num enum passava).
+  - Array em operador que não é `in`/`nin` é recusado no `Compile`, com a indicação de usar
+    `in`/`nin`; antes virava o texto `[x]` e não casava com nada.
+  - `--json` junto com `-s` é recusado na CLI (vale também para o `insert`).
+  - Motivo: achados do revisor; os três primeiros eram bugs introduzidos por esta tarefa.
 - D-8: O `upsert` não ganha `--include-expired`/`--include-superseded`, já que a busca pela chave
   sempre considera todos os registros (D-5).
 
