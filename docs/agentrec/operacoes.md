@@ -121,12 +121,17 @@ agentrec insert memoria.rec -t Fact -s Id=f51 -s 'Text=Usuário prefere pt-br' -
 agentrec update memoria.rec -w 'Id = f51' --append Tags=idioma --actor agent:suporte
 agentrec upsert memoria.rec -s Id=f51 -s Confidence=high --unset Expires --actor agent:suporte
 agentrec delete memoria.rec -w 'Id = f51'
-agentrec validate memoria.rec
+agentrec validate memoria.rec --strict   # em pre-commit/CI: sai com 1 também se houver aviso
 agentrec completion fish | source        # autocompletar (bash, zsh, fish, powershell)
 ```
 
 As flags podem vir antes ou depois do arquivo. Cada comando tem `--help`.
 
+- **Validação em pre-commit e CI:** o `validate` sai com 1 quando há erro; avisos (como
+  referências `warn` quebradas) mantêm o código 0. `--strict` sai com 1 em qualquer aviso, e
+  `--max-warnings N` só quando há mais de N, para aceitar os avisos antigos de um banco em adoção
+  gradual e barrar os novos. O teto conta avisos, não quais são: corrigir um antigo abre espaço
+  para um novo, então baixe o N à medida que corrigir.
 - **Ator:** escritas exigem o ator, por `--actor` ou pela variável `AGENTREC_ACTOR`.
 - **Valores:** `\n` dentro de um valor vira quebra de linha. Repita o campo (`-s Tags=a -s Tags=b`)
   para criar uma lista. `--json '{...}'` aceita o registro inteiro.
@@ -163,8 +168,11 @@ agentrec upgrade --version 0.2.0
 ```
 
 Baixa o arquivo do sistema na release do GitHub, confere o SHA-256 com o `checksums.txt` e troca
-o executável em uso. Um build de desenvolvimento só é trocado com `--force`. No Windows, feche os
-clientes MCP que rodam `agentrec mcp` antes. O comando não existe no MCP.
+o executável em uso. Um build de desenvolvimento só é trocado com `--force`. A troca funciona com
+clientes MCP abertos, inclusive no Windows (onde o executável em uso é movido para
+`agentrec.exe.old` e removido no próximo upgrade), mas um `agentrec mcp` que já estava rodando
+continua na versão antiga até o cliente ser reiniciado (as respostas dele avisam isso). O
+script de instalação, no Windows, ainda exige fechar os clientes. O comando não existe no MCP.
 
 ## Servidor MCP
 
@@ -184,6 +192,10 @@ Em clientes configurados por JSON:
 { "mcpServers": { "agentrec": { "command": "agentrec", "args": ["mcp", "/caminho/memoria.rec"] } } }
 ```
 
+- O `describe` termina com a versão do servidor (`server: agentrec 0.3.2`). Se o executável no
+  disco for trocado depois que o servidor subiu (por um `agentrec upgrade`), todas as respostas
+  ganham um aviso no fim: `note: agentrec X is installed, but this MCP server is still Y; restart
+  the MCP client to use the new version.`
 - As ferramentas têm o mesmo nome das operações. Com um arquivo só, o parâmetro `file` nem
   aparece; com vários, aceita o caminho ou o nome do arquivo, desde que não seja ambíguo.
 - Expirados e substituídos são incluídos com `include: ["expired", "superseded"]`.

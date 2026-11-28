@@ -28,8 +28,11 @@ Depois de instalado, `agentrec upgrade` atualiza para a última release (`--chec
 
 Variáveis opcionais: `AGENTREC_VERSION=0.1.0` fixa uma versão, `AGENTREC_INSTALL_DIR` muda a
 pasta e, no Windows, `AGENTREC_NO_MODIFY_PATH=1` não mexe no PATH. Também dá para instalar com
-`go install github.com/darley-raffael/agentrec/cmd/agentrec@latest`. No Windows, feche o cliente
-MCP que estiver rodando `agentrec mcp` antes de atualizar.
+`go install github.com/darley-raffael/agentrec/cmd/agentrec@latest`. No Windows, o script de
+instalação e o `go install` não trocam um executável em uso: feche antes o cliente MCP que roda
+`agentrec mcp`. O `agentrec upgrade` funciona com ele aberto. Depois de qualquer atualização,
+reinicie os clientes MCP: o servidor já aberto continua na versão antiga e avisa isso nas
+respostas.
 
 ## Uso
 

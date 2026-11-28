@@ -85,7 +85,8 @@ Testes: C002@48h
 
 - Com `warn` no fim (`%agentrec_ref: Testes leituras.rec Leitura warn`), referências quebradas
   desse campo são avisos: o `validate` lista e as escritas passam. Serve para adotar referências
-  aos poucos num banco que já tem referências antigas quebradas.
+  aos poucos num banco que já tem referências antigas quebradas. Para barrar referências
+  quebradas novas num pre-commit ou CI, use `validate --max-warnings N` (ou `--strict`).
 - O caminho é relativo ao diretório do arquivo que tem o descritor (como um link Markdown);
   caminho absoluto também vale. O tipo pode ser omitido quando o outro arquivo tem um tipo só.
 - `validate` e toda escrita conferem que cada valor existe como chave no outro arquivo. Se o

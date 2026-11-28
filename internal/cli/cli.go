@@ -76,8 +76,8 @@ func fileArg(cmd *cobra.Command, args []string) error {
 
 type opts struct {
 	typ, fields, sortBy, format, actor, jsonRec, groupBy, expand, nearest, per string
-	limit, expect, width                                                       int
-	inclExp, inclSup, upsert, expectSet                                        bool
+	limit, expect, width, maxWarnings                                          int
+	inclExp, inclSup, upsert, expectSet, strict                                bool
 	where, setRec, setF, appendF, unset, metrics                               []string
 }
 
@@ -292,18 +292,33 @@ func newRoot() *cobra.Command {
 	validate := &cobra.Command{
 		Use: "validate FILE", Short: "Check the file against its schema", Args: fileArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			limit := o.maxWarnings // -1 (default): no limit
+			if cmd.Flags().Changed("max-warnings") && limit < 0 {
+				return userErr("--max-warnings needs a number >= 0")
+			}
+			if o.strict {
+				if cmd.Flags().Changed("max-warnings") {
+					return userErr("use --strict or --max-warnings, not both")
+				}
+				limit = 0
+			}
 			d, err := store.Read(args[0])
 			if err != nil {
 				return err
 			}
-			rep, ok := ops.Validate(d, o.env(args[0]))
+			rep, nerr, nwarn := ops.ValidateCount(d, o.env(args[0]))
 			fmt.Fprint(cmd.OutOrStdout(), rep)
-			if !ok {
+			if nerr > 0 {
 				return exitCode(ops.CodeUser)
+			}
+			if limit >= 0 && nwarn > limit {
+				return userErr("%d warnings, more than the %d allowed", nwarn, limit)
 			}
 			return nil
 		},
 	}
+	validate.Flags().BoolVar(&o.strict, "strict", false, "exit 1 on any warning (same as --max-warnings 0)")
+	validate.Flags().IntVar(&o.maxWarnings, "max-warnings", -1, "exit 1 when there are more than N warnings (for pre-commit and CI)")
 
 	mcpCmd := &cobra.Command{
 		Use: "mcp FILE...", Short: "Run the MCP server on stdio for one or more files",
@@ -449,7 +464,8 @@ func upgradeCommand() *cobra.Command {
 		Short: "Update agentrec to the latest release",
 		Long: `Downloads the latest release for this system from GitHub, checks its SHA-256
 against the release checksums and replaces this executable. --check only reports.
-On Windows, close MCP clients running 'agentrec mcp' first.`,
+It works with MCP clients open, but 'agentrec mcp' servers already running keep the
+old version until their client is restarted.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			err := upgrade.Run(upgrade.Options{Current: Version, Version: version, Check: check, Force: force, Out: cmd.OutOrStdout()})

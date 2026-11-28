@@ -220,6 +220,44 @@ func TestValidateExitCode(t *testing.T) { // CA-7
 	}
 }
 
+func TestValidateMaxWarnings(t *testing.T) { // #18
+	f := filepath.Join(t.TempDir(), "x.rec")
+	// two %sort descriptors and a %sort on a missing field: warnings only
+	_ = os.WriteFile(f, []byte("%rec: T\n%sort: Nada\n%sort: Id\n\nId: 1\n"), 0o644)
+	r := run(t, nil, "validate", f)
+	if r.code != 0 || !strings.Contains(r.out, ": 0 errors, 2 warnings") {
+		t.Fatalf("no limit: %+v", r)
+	}
+	for _, c := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"--strict"}, 1},
+		{[]string{"--max-warnings", "0"}, 1},
+		{[]string{"--max-warnings", "1"}, 1},
+		{[]string{"--max-warnings", "2"}, 0},
+	} {
+		r := run(t, nil, append([]string{"validate", f}, c.args...)...)
+		if r.code != c.code {
+			t.Fatalf("%v: %+v", c.args, r)
+		}
+		if c.code == 1 && !strings.Contains(r.err, "2 warnings, more than the") {
+			t.Fatalf("%v: %+v", c.args, r)
+		}
+	}
+	if r := run(t, nil, "validate", f, "--strict", "--max-warnings", "5"); r.code != 1 || !strings.Contains(r.err, "not both") {
+		t.Fatalf("both flags: %+v", r)
+	}
+	if r := run(t, nil, "validate", f, "--max-warnings", "-3"); r.code != 1 || !strings.Contains(r.err, ">= 0") {
+		t.Fatalf("negative: %+v", r)
+	}
+	// errors still exit 1 whatever the limit
+	_ = os.WriteFile(f, []byte("%rec: T\n%mandatory: Title\n\nId: 1\n"), 0o644)
+	if r := run(t, nil, "validate", f, "--max-warnings", "9"); r.code != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestConcurrentProcesses(t *testing.T) { // CA-18
 	f := filepath.Join(t.TempDir(), "n.rec")
 	_ = os.WriteFile(f, []byte("%rec: Note\n%key: Id\n"), 0o644)

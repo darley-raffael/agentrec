@@ -153,6 +153,22 @@ func TestUpgradeReviewFixes(t *testing.T) {
 	if _, err := os.Stat(exe + ".old"); err == nil {
 		t.Fatal(".old must be removed by the next run")
 	}
+	// a .old still in use (an MCP server from the previous upgrade) cannot be
+	// removed or replaced; a non-empty directory stands in for it (#17)
+	_ = os.WriteFile(exe, []byte("old"), 0o755)
+	_ = os.MkdirAll(filepath.Join(exe+".old", "busy"), 0o755)
+	if err := Run(Options{Current: "0.2.0", Out: &out}); err != nil {
+		t.Fatalf("second upgrade with a busy .old: %v", err)
+	}
+	aside, _ := filepath.Glob(exe + ".*.old")
+	if b, _ := os.ReadFile(exe); string(b) != "new" || len(aside) != 1 {
+		t.Fatalf("not replaced: %q, aside %v", b, aside)
+	}
+	_ = Run(Options{Current: "0.3.0", Out: &out})
+	if aside, _ = filepath.Glob(exe + ".*.old"); len(aside) != 0 {
+		t.Fatalf("NAME.<n>.old must be removed by the next run: %v", aside)
+	}
+	_ = os.RemoveAll(exe + ".old")
 	// an empty binary in the archive is refused
 	fakeReleases(t, "v0.4.0", []byte{}, false)
 	if err := Run(Options{Current: "0.3.0", Out: &out}); err == nil || !strings.Contains(err.Error(), "empty agentrec binary") {

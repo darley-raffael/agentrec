@@ -6,6 +6,26 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+## [0.3.2] - 2026-11-28
+
+### Adicionado
+
+- `validate --strict` e `validate --max-warnings N`: saem com 1 quando há avisos (todos, ou mais
+  de N), para pre-commit e CI barrarem referências `warn` quebradas novas (#18).
+- MCP: o `describe` informa a versão do servidor, e quando o executável no disco é trocado com o
+  servidor aberto, as respostas avisam que é preciso reiniciar o cliente MCP (#17).
+
+### Mudado
+
+- A documentação não pede mais para fechar os clientes MCP antes do `agentrec upgrade` no Windows:
+  a troca funciona com eles abertos. O `upgrade` lembra de reiniciá-los (#17).
+
+### Corrigido
+
+- No Windows, um segundo `agentrec upgrade` falhava enquanto um servidor MCP iniciado antes do
+  primeiro ainda rodava a partir do `agentrec.exe.old`; agora o executável em uso vai para um
+  nome livre (`agentrec.exe.<n>.old`), removido num upgrade seguinte.
+
 ## [0.3.1] - 2026-11-28
 
 ### Corrigido
@@ -87,7 +107,8 @@ Primeira versão.
 - Trava de arquivo e gravação atômica; códigos de saída para erro de uso, conflito e erro interno.
 - Binários para linux, macOS e windows (amd64 e arm64).
 
-[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.3.1...HEAD
+[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/darley-raffael/agentrec/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/darley-raffael/agentrec/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/darley-raffael/agentrec/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/darley-raffael/agentrec/compare/v0.1.0...v0.2.0

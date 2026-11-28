@@ -874,24 +874,32 @@ func checkExpect(req Request, n int, hint string) error {
 // Validate checks the whole document (RN-8). ok is false when there are
 // errors (warnings alone keep ok true).
 func Validate(d *rec.Document, env Env) (report string, ok bool) {
+	report, nerr, _ := ValidateCount(d, env)
+	return report, nerr == 0
+}
+
+// ValidateCount is Validate with the number of errors and warnings, for
+// callers that decide on warnings too (validate --max-warnings).
+func ValidateCount(d *rec.Document, env Env) (report string, nerr, nwarn int) {
 	res := schema.ValidateWith(d, env.resolver(d))
 	n := 0
 	for _, s := range res.Sets {
 		n += len(s.Records)
 	}
 	var lines []string
-	nerr := 0
 	for _, i := range res.Issues {
-		if !i.Warning {
+		if i.Warning {
+			nwarn++
+		} else {
 			nerr++
 		}
 		lines = append(lines, i.String())
 	}
-	head := fmt.Sprintf("%d records in %d types: %d errors, %d warnings", n, len(res.Sets), nerr, len(res.Issues)-nerr)
-	if len(lines) == 0 {
-		return head + "\n", true
+	report = fmt.Sprintf("%d records in %d types: %d errors, %d warnings\n", n, len(res.Sets), nerr, nwarn)
+	if len(lines) > 0 {
+		report += strings.Join(lines, "\n") + "\n"
 	}
-	return head + "\n" + strings.Join(lines, "\n") + "\n", nerr == 0
+	return report, nerr, nwarn
 }
 
 // atomically applies a write to a copy of the document and keeps it only if

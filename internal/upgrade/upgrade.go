@@ -54,7 +54,7 @@ func Run(o Options) error {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
-	_ = os.Remove(exe + ".old") // left by a previous upgrade on Windows
+	removeAside(exe)
 
 	target := strings.TrimPrefix(strings.TrimSpace(o.Version), "v")
 	if target == "" {
@@ -109,6 +109,7 @@ func Run(o Options) error {
 		return err
 	}
 	fmt.Fprintf(o.Out, "agentrec updated from %s to %s (%s)\n", o.Current, target, exe)
+	fmt.Fprintln(o.Out, "MCP servers already running ('agentrec mcp') keep the old version until their client is restarted")
 	return nil
 }
 
@@ -213,8 +214,20 @@ func nonEmpty(b []byte, err error) ([]byte, error) {
 	return b, err
 }
 
+// removeAside removes the executables that earlier upgrades moved aside on
+// Windows (NAME.old, NAME.<n>.old); the ones still running stay for later.
+func removeAside(exe string) {
+	_ = os.Remove(exe + ".old")
+	if more, err := filepath.Glob(exe + ".*.old"); err == nil {
+		for _, f := range more {
+			_ = os.Remove(f)
+		}
+	}
+}
+
 // replace writes the new binary next to the old one and renames it over it;
-// on Windows the running executable is first moved to NAME.old.
+// on Windows the running executable is first moved to NAME.old (or
+// NAME.<n>.old while an older NAME.old is still in use).
 func replace(exe string, bin []byte) error {
 	tmp := exe + ".new"
 	if err := os.WriteFile(tmp, bin, 0o755); err != nil {
@@ -225,15 +238,21 @@ func replace(exe string, bin []byte) error {
 		return err
 	}
 	hint := "close programs using it (e.g. MCP clients running 'agentrec mcp') and try again, or run the install script"
+	aside := exe + ".old"
 	if moveAside {
-		if err := os.Rename(exe, exe+".old"); err != nil {
+		if _, err := os.Lstat(aside); err == nil {
+			// still in use: an MCP server started before the previous upgrade
+			// keeps running from it, so it cannot be removed or replaced
+			aside = fmt.Sprintf("%s.%d.old", exe, time.Now().UnixNano())
+		}
+		if err := os.Rename(exe, aside); err != nil {
 			os.Remove(tmp)
 			return fmt.Errorf("cannot move the running %s aside (%v); %s", exe, err, hint)
 		}
 	}
 	if err := os.Rename(tmp, exe); err != nil {
 		if moveAside {
-			_ = os.Rename(exe+".old", exe)
+			_ = os.Rename(aside, exe)
 		}
 		os.Remove(tmp)
 		return fmt.Errorf("cannot replace %s (%v); %s", exe, err, hint)
