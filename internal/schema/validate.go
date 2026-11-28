@@ -191,8 +191,16 @@ func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool,
 			}
 		}
 		for _, f := range r.Fields() {
-			if t := s.Types[f.Name]; t != nil {
-				if msg, warn := t.Check(f.Value); msg != "" {
+			items := []string{f.Value}
+			if sep := s.Lists[f.Name]; sep != "" {
+				items = SplitList(f.Value, sep) // checked item by item (listas-e-objetos D-5)
+			}
+			for _, v := range items {
+				t := s.Types[f.Name]
+				if t == nil {
+					break
+				}
+				if msg, warn := t.Check(v); msg != "" {
 					add(r, f.Name, "%type", msg, warn)
 				}
 				if t.Kind == "rec" {
@@ -200,8 +208,8 @@ func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool,
 					switch {
 					case !ok:
 						add(r, f.Name, "%type", fmt.Sprintf("reference not checked: type %s does not exist or has no %%key", t.Ref), true)
-					case !ks[schemas[t.Ref].KeyNorm(f.Value)]:
-						add(r, f.Name, "%type", fmt.Sprintf("%s %q does not exist", t.Ref, f.Value), false)
+					case !ks[schemas[t.Ref].KeyNorm(v)]:
+						add(r, f.Name, "%type", fmt.Sprintf("%s %q does not exist", t.Ref, v), false)
 					}
 				}
 			}
@@ -234,7 +242,7 @@ func validateSupersedes(s *Schema, set *rec.RecordSet, keys map[string]bool,
 	next := map[string][]string{}
 	byKey := map[string]*rec.Block{}
 	for _, r := range set.Records {
-		targets := r.GetAll(field)
+		targets := s.Values(r, field)
 		if len(targets) == 0 {
 			continue
 		}
@@ -313,7 +321,7 @@ func validateExtRefs(s *Schema, set *rec.RecordSet, ext Resolver) []Issue {
 			continue
 		}
 		for _, r := range set.Records {
-			for _, v := range r.GetAll(field) {
+			for _, v := range s.Values(r, field) {
 				i := Issue{Type: s.Name, Field: field, Rule: "%agentrec_ref", Line: r.FieldLine(field, nil),
 					Record: RecordLabel(s, r), ident: recordIdent(r)}
 				if !keys[ts.KeyNorm(v)] {

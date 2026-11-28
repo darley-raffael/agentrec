@@ -18,12 +18,14 @@ type Table struct {
 	Records []*rec.Block // records shown (after limit)
 	Fields  []string     // projection; nil = every field present in Records
 	IsList  func(field string) bool
+	Values  func(r *rec.Block, field string) []string // nil: one value per line
 	// Expanded maps a reference field and one of its values to the
 	// referenced record (query expand); Extra holds those records grouped by
 	// type, rendered after the main table in recview and rec.
-	Expanded     map[string]map[string]*rec.Block
-	ExpandedList map[string]func(field string) bool // lists of the referenced type
-	Extra        []Table
+	Expanded       map[string]map[string]*rec.Block
+	ExpandedList   map[string]func(field string) bool // lists of the referenced type
+	ExpandedValues map[string]func(r *rec.Block, field string) []string
+	Extra          []Table
 }
 
 func (t Table) columns() []string {
@@ -55,6 +57,13 @@ func header(t Table, sep string, cols []string) string {
 	return fmt.Sprintf("%s[%s]{%s}", name, count, strings.Join(cols, sep))
 }
 
+func (t Table) values(r *rec.Block, field string) []string {
+	if t.Values != nil {
+		return t.Values(r, field)
+	}
+	return r.GetAll(field)
+}
+
 // EscapeCell escapes a value for recview: \\ \| \; \n.
 func EscapeCell(v string) string {
 	r := strings.NewReplacer(`\`, `\\`, "|", `\|`, ";", `\;`, "\n", `\n`)
@@ -73,7 +82,7 @@ func Recview(t Table) string {
 			if i > 0 {
 				sb.WriteByte('|')
 			}
-			vals := r.GetAll(c)
+			vals := t.values(r, c)
 			for j, v := range vals {
 				if j > 0 {
 					sb.WriteByte(';')
@@ -165,20 +174,23 @@ func typeOr(s string) string {
 
 // object converts an expanded record to a JSON object; repeated fields are
 // arrays.
-func object(b *rec.Block, isList func(string) bool) map[string]any {
+func object(b *rec.Block, values func(*rec.Block, string) []string, isList func(string) bool) map[string]any {
+	if values == nil {
+		values = func(r *rec.Block, f string) []string { return r.GetAll(f) }
+	}
 	m := map[string]any{}
 	for _, f := range b.Fields() {
-		switch cur := m[f.Name].(type) {
-		case nil:
-			if isList != nil && isList(f.Name) {
-				m[f.Name] = []string{f.Value}
-			} else {
-				m[f.Name] = f.Value
+		if _, done := m[f.Name]; done {
+			continue
+		}
+		vals := values(b, f.Name)
+		if len(vals) > 1 || (isList != nil && isList(f.Name)) {
+			if vals == nil {
+				vals = []string{}
 			}
-		case string:
-			m[f.Name] = []string{cur, f.Value}
-		case []string:
-			m[f.Name] = append(cur, f.Value)
+			m[f.Name] = vals
+		} else if len(vals) == 1 {
+			m[f.Name] = vals[0]
 		}
 	}
 	return m
@@ -191,17 +203,21 @@ func JSON(t Table) string {
 	for _, r := range t.Records {
 		m := map[string]any{}
 		for _, c := range cols {
-			vals := make([]any, 0, len(r.GetAll(c)))
-			for _, v := range r.GetAll(c) {
+			raw := t.values(r, c)
+			vals := make([]any, 0, len(raw))
+			for _, v := range raw {
 				if b := t.Expanded[c][v]; b != nil {
-					vals = append(vals, object(b, t.ExpandedList[c]))
+					vals = append(vals, object(b, t.ExpandedValues[c], t.ExpandedList[c]))
 				} else {
 					vals = append(vals, v)
 				}
 			}
+			isList := t.IsList != nil && t.IsList(c)
 			switch {
+			case len(vals) == 0 && isList && len(r.GetAll(c)) > 0:
+				m[c] = vals // an empty list that is present: []
 			case len(vals) == 0:
-			case len(vals) > 1 || (t.IsList != nil && t.IsList(c)):
+			case len(vals) > 1 || isList:
 				m[c] = vals
 			default:
 				m[c] = vals[0]

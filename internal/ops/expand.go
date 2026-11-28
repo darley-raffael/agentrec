@@ -47,6 +47,7 @@ func (t *target) expand(d *rec.Document, tbl *render.Table, fields []string, env
 	l := env.loader(d)
 	tbl.Expanded = map[string]map[string]*rec.Block{}
 	tbl.ExpandedList = map[string]func(string) bool{}
+	tbl.ExpandedValues = map[string]func(*rec.Block, string) []string{}
 	extra := map[string]int{} // target identity -> index in tbl.Extra
 	seen := map[*rec.Block]bool{}
 	for _, f := range fields {
@@ -61,12 +62,13 @@ func (t *target) expand(d *rec.Document, tbl *render.Table, fields []string, env
 			continue
 		}
 		sc := rt.sc
-		tbl.ExpandedList[f] = func(name string) bool { fi := sc.Field(name); return fi != nil && fi.Multi }
+		tbl.ExpandedList[f] = sc.IsList
+		tbl.ExpandedValues[f] = sc.Values
 		index := rt.byKey()
 		id := rt.file + "\x00" + rt.set.Name
 		m := map[string]*rec.Block{}
 		for _, r := range tbl.Records {
-			for _, v := range r.GetAll(f) {
+			for _, v := range t.sc.Values(r, f) {
 				b := index[rt.sc.KeyNorm(v)]
 				if b == nil {
 					continue
@@ -82,8 +84,7 @@ func (t *target) expand(d *rec.Document, tbl *render.Table, fields []string, env
 					if rt.file != "" {
 						name = fmt.Sprintf("%s@%s", name, rt.file)
 					}
-					tbl.Extra = append(tbl.Extra, render.Table{Type: name,
-						IsList: func(f string) bool { fi := sc.Field(f); return fi != nil && fi.Multi }})
+					tbl.Extra = append(tbl.Extra, render.Table{Type: name, IsList: sc.IsList, Values: sc.Values})
 					i = len(tbl.Extra) - 1
 					extra[id] = i
 				}

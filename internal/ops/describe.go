@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/darley-raffael/agentrec/internal/rec"
@@ -61,6 +62,11 @@ func describeSet(sb *strings.Builder, set *rec.RecordSet, s *schema.Schema) {
 	if s.Size != nil {
 		extra = append(extra, fmt.Sprintf("number of records must be %s %d", s.Size.Op, s.Size.N))
 	}
+	for _, f := range sortedKeys(s.Lists) {
+		if s.Lists[f] == "" && contains(s.Unique, f) {
+			extra = append(extra, fmt.Sprintf("warning: %s is declared as a list (%%agentrec_list) and as %%unique", f))
+		}
+	}
 	if len(s.NotEnforced) > 0 {
 		extra = append(extra, "not enforced by agentrec: "+strings.Join(s.NotEnforced, ", "))
 	}
@@ -94,8 +100,11 @@ func fieldLine(s *schema.Schema, name string, f *schema.FieldInfo) string {
 			kind = "multiline text"
 		}
 	}
-	if f != nil && f.Multi {
-		kind = "list of " + kind
+	if s.IsList(name) {
+		kind = strings.TrimSpace("list of " + kind)
+		if sep := s.Lists[name]; sep != "" {
+			kind += fmt.Sprintf(", on one line separated by %q", sep)
+		}
 	}
 	if kind != "" {
 		parts = append(parts, kind)
@@ -144,4 +153,13 @@ func showValues(s *schema.Schema, name string, f *schema.FieldInfo) bool {
 		}
 	}
 	return true
+}
+
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

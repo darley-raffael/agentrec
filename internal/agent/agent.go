@@ -42,7 +42,7 @@ func Superseded(s *schema.Schema, recs []*rec.Block) map[string]bool {
 		return out
 	}
 	for _, r := range recs {
-		for _, v := range r.GetAll(s.Agent.Supersedes) {
+		for _, v := range s.Values(r, s.Agent.Supersedes) {
 			out[s.KeyNorm(v)] = true
 		}
 	}

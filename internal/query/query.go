@@ -129,8 +129,10 @@ func ValueString(v any) string {
 type compiled struct {
 	field, op, value string
 	values           []string // in, nin
-	kind             string   // number, date, bool, text
-	list             bool     // field is repeated (a list) in the data
+	get              func(*rec.Block) []string
+	has              func(*rec.Block) bool
+	kind             string // number, date, bool, text
+	list             bool   // field is repeated (a list) in the data
 	num              float64
 	date             time.Time
 	word             *regexp.Regexp
@@ -150,10 +152,10 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 		if !slices.Contains(Ops, c.Op) {
 			return nil, fmt.Errorf("unknown operator %q; use one of: %s", c.Op, strings.Join(Ops, ", "))
 		}
-		cc := compiled{field: c.Field, op: c.Op, kind: s.Kind(c.Field)}
-		if fi := s.Field(c.Field); fi != nil && fi.Multi {
-			cc.list = true
-		}
+		field := c.Field
+		cc := compiled{field: c.Field, op: c.Op, kind: s.Kind(c.Field), list: s.IsList(c.Field),
+			get: func(r *rec.Block) []string { return s.Values(r, field) },
+			has: func(r *rec.Block) bool { return s.Present(r, field) }}
 		if c.Op == "missing" || c.Op == "present" {
 			f.conds = append(f.conds, cc)
 			continue
@@ -324,12 +326,12 @@ func (c compiled) cmp(v string) (int, bool) {
 }
 
 func (c compiled) match(r *rec.Block) bool {
-	vals := r.GetAll(c.field)
+	vals := c.get(r)
 	switch c.op {
 	case "missing":
-		return len(vals) == 0
+		return !c.has(r)
 	case "present":
-		return len(vals) > 0
+		return c.has(r)
 	case "ne":
 		return !slices.ContainsFunc(vals, c.equal)
 	case "in":
@@ -399,8 +401,8 @@ func ParseSort(s string) []SortKey {
 func Sort(s *schema.Schema, recs []*rec.Block, keys []SortKey) {
 	sort.SliceStable(recs, func(i, j int) bool {
 		for _, k := range keys {
-			a, okA := recs[i].Get(k.Field)
-			b, okB := recs[j].Get(k.Field)
+			a, okA := first(s.Values(recs[i], k.Field))
+			b, okB := first(s.Values(recs[j], k.Field))
 			if !okA || !okB {
 				if okA != okB {
 					return okA
@@ -418,6 +420,13 @@ func Sort(s *schema.Schema, recs []*rec.Block, keys []SortKey) {
 		}
 		return false
 	})
+}
+
+func first(vals []string) (string, bool) {
+	if len(vals) == 0 {
+		return "", false
+	}
+	return vals[0], true
 }
 
 func compareKind(kind, a, b string) int {

@@ -87,6 +87,8 @@ type Schema struct {
 	NotEnforced []string // descriptor fields preserved but not applied
 	Agent       AgentFields
 	Refs        map[string]ExtRef // %agentrec_ref: field -> record type in another file
+	Lists       map[string]string // %agentrec_list: field -> separator ("" = repeated field)
+	Nested      []string          // %agentrec_nested prefixes
 	Fields      []*FieldInfo      // in display order
 	Records     int
 	Issues      []Issue // problems in the descriptor itself
@@ -133,6 +135,50 @@ func (s *Schema) KeyNorm(v string) string {
 		return strconv.FormatFloat(f, 'g', -1, 64)
 	}
 	return v
+}
+
+// Values returns the values of a field: the items of a list written on one
+// line (%agentrec_list with a separator), or one value per line otherwise
+// (listas-e-objetos RN-2, RN-5).
+func (s *Schema) Values(r *rec.Block, field string) []string {
+	vals := r.GetAll(field)
+	sep := s.Lists[field]
+	if sep == "" {
+		return vals
+	}
+	var out []string
+	for _, v := range vals {
+		out = append(out, SplitList(v, sep)...)
+	}
+	return out
+}
+
+// SplitList splits a one-line list, trimming items and dropping empty ones.
+func SplitList(v, sep string) []string {
+	var out []string
+	for _, it := range strings.Split(v, sep) {
+		if it = strings.TrimSpace(it); it != "" {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// Present reports whether the record has the field, even with an empty value
+// (an empty one-line list is present, RN-3).
+func (s *Schema) Present(r *rec.Block, field string) bool {
+	_, ok := r.Get(field)
+	return ok
+}
+
+// IsList reports whether a field is a list: declared with %agentrec_list, or
+// repeated in some record.
+func (s *Schema) IsList(field string) bool {
+	if _, ok := s.Lists[field]; ok {
+		return true
+	}
+	fi := s.Field(field)
+	return fi != nil && fi.Multi
 }
 
 // Open reports whether the type has no declared fields and no records yet,
@@ -198,7 +244,7 @@ func fieldList(v string) []string {
 
 // Compile builds the schema of a record set.
 func Compile(set *rec.RecordSet) *Schema {
-	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields, Refs: map[string]ExtRef{},
+	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields, Refs: map[string]ExtRef{}, Lists: map[string]string{},
 		declared: map[string]bool{}, Records: len(set.Records)}
 	if set.Descriptor != nil {
 		s.line = set.Descriptor.Line
@@ -332,6 +378,26 @@ func (s *Schema) agentDescriptor(name, v string) {
 		s.declared[parts[0]] = true
 		return
 	}
+	switch name {
+	case "%agentrec_list":
+		field, sep, _ := strings.Cut(v, " ")
+		if !rec.ValidFieldName(field) {
+			s.issue(name, "", "%agentrec_list needs a field and optionally a separator, e.g. '%agentrec_list: Tags ,'", false)
+			return
+		}
+		s.Lists[field] = strings.TrimSpace(sep)
+		s.declared[field] = true
+		return
+	case "%agentrec_nested":
+		for _, p := range strings.Fields(v) {
+			if !rec.ValidFieldName(p) {
+				s.issue(name, "", fmt.Sprintf("%%agentrec_nested: %q is not a field prefix", p), false)
+				continue
+			}
+			s.Nested = append(s.Nested, p)
+		}
+		return
+	}
 	if !rec.ValidFieldName(v) {
 		s.issue(name, "", fmt.Sprintf("%s must name a field", name), false)
 		return
@@ -367,17 +433,24 @@ func (s *Schema) infer(records []*rec.Block) {
 				order = append(order, f.Name)
 			}
 			count[f.Name]++
-			if strings.Contains(f.Value, "\n") {
-				fi.MultiLn = true
+			items := []string{f.Value}
+			if sep := s.Lists[f.Name]; sep != "" {
+				items = SplitList(f.Value, sep)
+				count[f.Name] += len(items) // one-line lists are lists
 			}
-			if !fi.TooMany && !contains(fi.Distinct, f.Value) {
-				if len(fi.Distinct) == maxDistinct {
-					fi.TooMany = true
-				} else {
-					fi.Distinct = append(fi.Distinct, f.Value)
+			for _, v := range items {
+				if strings.Contains(v, "\n") {
+					fi.MultiLn = true
 				}
+				if !fi.TooMany && !contains(fi.Distinct, v) {
+					if len(fi.Distinct) == maxDistinct {
+						fi.TooMany = true
+					} else {
+						fi.Distinct = append(fi.Distinct, v)
+					}
+				}
+				fi.Inferred = mergeKind(fi.Inferred, valueKind(v))
 			}
-			fi.Inferred = mergeKind(fi.Inferred, valueKind(f.Value))
 		}
 		for n, c := range count {
 			byName[n].Count++

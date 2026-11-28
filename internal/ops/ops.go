@@ -193,7 +193,7 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 		recs = recs[:limit]
 	}
 	tbl := render.Table{Type: t.set.Name, Total: total, Records: recs, Fields: req.Fields,
-		IsList: func(f string) bool { fi := t.sc.Field(f); return fi != nil && fi.Multi }}
+		IsList: t.sc.IsList, Values: t.sc.Values}
 	if len(req.Expand) > 0 {
 		if err := t.expand(d, &tbl, req.Expand, env); err != nil {
 			return "", err
@@ -365,6 +365,9 @@ func labelOf(s *rec.RecordSet) string {
 }
 
 func (t *target) convertAll(field string, vals []string) ([]string, error) {
+	if vals == nil {
+		return nil, nil // null: remove the field (distinct from an empty list)
+	}
 	out := make([]string, 0, len(vals))
 	for _, v := range vals {
 		c, err := convert(t.sc, field, v)
@@ -485,7 +488,13 @@ func insert(d *rec.Document, req Request, env Env) (string, error) {
 		}
 		vals, err := values(k, fields[k])
 		if err == nil {
+			_, err = t.encode(k, vals) // separator first: clearer than a type error
+		}
+		if err == nil {
 			vals, err = t.convertAll(k, vals)
+		}
+		if err == nil {
+			vals, err = t.encode(k, vals)
 		}
 		if err != nil {
 			return "", err
@@ -546,6 +555,26 @@ func summary(verb string, sc *schema.Schema, recs []*rec.Block) string {
 	return s + ": " + strings.Join(ids, ", ")
 }
 
+// encode turns list items into the lines to write: one line joined by the
+// separator for a one-line list (an empty list is an empty line), one line
+// per item otherwise; nil (remove the field) stays nil (listas-e-objetos
+// RN-2 to RN-4).
+func (t *target) encode(field string, items []string) ([]string, error) {
+	sep := t.sc.Lists[field]
+	if sep == "" || items == nil {
+		return items, nil
+	}
+	for _, it := range items {
+		if strings.Contains(it, sep) {
+			return nil, userErr("field %s: item %q contains the list separator %q; items of this list cannot contain it", field, it, sep)
+		}
+		if strings.Contains(it, "\n") {
+			return nil, userErr("field %s: item %q has a line break; items of a one-line list must fit on one line", field, it)
+		}
+	}
+	return []string{strings.Join(items, sep+" ")}, nil
+}
+
 // change is a converted set or append for one field.
 type change struct {
 	field string
@@ -561,6 +590,9 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 		}
 		vals, err := values(k, set[k])
 		if err == nil {
+			_, err = t.encode(k, vals) // separator first: clearer than a type error
+		}
+		if err == nil {
 			vals, err = t.convertAll(k, vals)
 		}
 		if err != nil {
@@ -573,6 +605,9 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 			return nil, nil, err
 		}
 		vals, err := values(k, app[k])
+		if err == nil {
+			_, err = t.encode(k, vals) // separator first: clearer than a type error
+		}
 		if err == nil {
 			vals, err = t.convertAll(k, vals)
 		}
@@ -591,9 +626,15 @@ func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, e
 func (t *target) applyChanges(r *rec.Block, sets, apps []change, actor string, now time.Time) {
 	tail := t.sc.Agent.Provenance()
 	for _, c := range sets {
-		r.Set(c.field, c.vals, tail)
+		enc, _ := t.encode(c.field, c.vals) // checked in prepareChanges
+		r.Set(c.field, enc, tail)
 	}
 	for _, c := range apps {
+		if t.sc.Lists[c.field] != "" { // one-line list: rewrite the line (D-3)
+			enc, _ := t.encode(c.field, append(t.sc.Values(r, c.field), c.vals...))
+			r.Set(c.field, enc, tail)
+			continue
+		}
 		r.Append(c.field, c.vals, tail)
 	}
 	agent.Stamp(t.sc, r, actor, now, false)

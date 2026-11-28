@@ -68,7 +68,7 @@ type group struct {
 
 // groupsOf splits records by the combination of group_by values; a missing
 // field is the empty value and each item of a list makes its own group (RN-4).
-func groupsOf(recs []*rec.Block, by []string, norm func(field, v string) string) []*group {
+func groupsOf(recs []*rec.Block, by []string, values func(*rec.Block, string) []string, norm func(field, v string) string) []*group {
 	index := map[string]*group{}
 	var order []*group
 	for _, r := range recs {
@@ -76,7 +76,7 @@ func groupsOf(recs []*rec.Block, by []string, norm func(field, v string) string)
 		for _, f := range by {
 			var vals []string
 			seen := map[string]bool{}
-			for _, v := range r.GetAll(f) {
+			for _, v := range values(r, f) {
 				if k := norm(f, v); !seen[k] {
 					seen[k] = true
 					vals = append(vals, v)
@@ -161,7 +161,7 @@ func (t *target) compute(m metric, recs []*rec.Block) string {
 	var n int
 	best, have := "", false
 	for _, r := range recs {
-		for _, v := range r.GetAll(m.field) {
+		for _, v := range t.sc.Values(r, m.field) {
 			switch m.fn {
 			case "sum", "avg":
 				f, ok := number(v)
@@ -283,7 +283,7 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 	}
 	var rows [][]string
 	// numbers group by value: 01 and 1 are the same group
-	groups := groupsOf(recs, req.GroupBy, func(field, v string) string {
+	groups := groupsOf(recs, req.GroupBy, t.sc.Values, func(field, v string) string {
 		if t.sc.Kind(field) == "number" {
 			if f, ok := number(v); ok {
 				return formatNumber(f, -1)
