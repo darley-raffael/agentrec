@@ -101,6 +101,10 @@ f2|Value with \| a bar|
 - Escapes: `\\`, `\|` e `\n`; `\;` só em colunas de lista, onde o `;` separa itens. O `;` separa
   itens de qualquer lista, mesmo de uma lista gravada numa linha com outro separador.
 
+Para pessoas, `--format table` (colunas alinhadas; células cortadas em `--width` caracteres,
+padrão 40, `0` desliga) e `--format md` (tabela Markdown, para colar em notas) valem no `query` e
+no `aggregate`.
+
 `--format rec` e `--format json` também estão disponíveis e diferenciam campo vazio de campo
 ausente.
 

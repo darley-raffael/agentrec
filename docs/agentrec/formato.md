@@ -54,6 +54,7 @@ não tocados (por exemplo, editados à mão) não bloqueiam escritas em outros r
 | `%agentrec_list` | Declara que um campo é lista; com separador, grava a lista numa linha só (ver abaixo). |
 | `%agentrec_type` | Tipo dos itens de uma lista numa linha, com a sintaxe de `%type` (ver abaixo). |
 | `%agentrec_nested` | Agrupa campos `Prefixo_x` num objeto na saída JSON (ver abaixo). |
+| `%agentrec_derive` | Campo virtual calculado por regex a partir de outro campo (ver abaixo). |
 | `%agentrec_doc` | Documenta um campo (`%agentrec_doc: Status situação do teste`) ou um valor de `enum` (`%agentrec_doc: Status.regra confirmada várias vezes`); o `describe` mostra. |
 | `%agentrec_ref` | Referência à chave de um tipo em outro arquivo (ver [Recursos para agentes](recursos-de-agente.md#referências-entre-arquivos)). |
 | `%agentrec_*` | Recursos para agentes (ver [Recursos para agentes](recursos-de-agente.md)). |
@@ -103,6 +104,27 @@ Tags: infra, dados, decisão
   `line` numa lista numa linha é erro de esquema.
 - Com separador de vários caracteres (`%agentrec_list: Notas ::`), um item que começa ou termina
   com parte do separador é recusado. Itens vazios não são gravados.
+
+## Campos derivados
+
+Chaves compostas, como `C007@24h`, costumam carregar informação que se quer filtrar ou agrupar.
+Em vez de repetir `Item: C007` em todo registro, declare um campo derivado:
+
+```rec
+%rec: Leitura
+%key: Id
+%agentrec_derive: Item Id ^([^@]+)@
+%agentrec_derive: Horas Id @(\d+)h
+%agentrec_type: Horas int
+```
+
+- O valor é o primeiro grupo de captura da regex (RE2) aplicada ao campo de origem, ou o trecho
+  casado quando não há grupo. Sem casamento, o campo fica ausente no registro.
+- Vale em `-w`, `-f`, `--sort`, `aggregate --group-by` e `--nearest`/`--per`, e aparece no
+  `describe`. Só sai no resultado quando é projetado (`-f Id,Item`).
+- O tipo pode ser declarado com `%agentrec_type`; sem isso, é inferido dos valores.
+- O campo nunca é gravado: escrever nele é recusado e um registro que o tenha gravado é erro no
+  `validate`.
 
 ## Dados aninhados
 

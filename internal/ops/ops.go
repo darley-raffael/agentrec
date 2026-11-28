@@ -76,6 +76,7 @@ type Request struct {
 	Expand            []string // query: reference fields whose records are included
 	Nearest           string   // query: "Field=value", keep the closest record (per group)
 	Expect            *int     // update/delete: number of records that must be affected
+	Width             int      // format table: max cell width in characters (0 = no limit)
 	Per               []string // query: group fields for Nearest
 	GroupBy           []string // aggregate
 	Metrics           []string // aggregate: "count", "sum:F", "avg:F", "min:F", "max:F"
@@ -212,8 +213,15 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 		return render.Rec(tbl), nil
 	case "json":
 		return render.JSON(tbl), nil
+	case "table":
+		if req.Width < 0 {
+			return "", userErr("width must be 0 or more")
+		}
+		return tbl.Text(req.Width), nil
+	case "md":
+		return tbl.Markdown(), nil
 	}
-	return "", userErr("unknown format %q; use recview, rec or json", req.Format)
+	return "", userErr("unknown format %q; use recview, rec, json, table or md", req.Format)
 }
 
 // Count returns the number of matching records (RN-15).
@@ -349,6 +357,9 @@ func convert(sc *schema.Schema, field, v string) (string, error) {
 func (t *target) checkWritable(field string, forUpdate bool) error {
 	if !rec.ValidFieldName(field) || strings.HasPrefix(field, "%") {
 		return userErr("invalid field name %q: use letters, digits and '_', starting with a letter", field)
+	}
+	if d, ok := t.sc.Derived[field]; ok {
+		return userErr("field %s is derived from %s (%%agentrec_derive) and cannot be written; write %s instead", field, d.Source, d.Source)
 	}
 	if t.sc.Agent.Provenance()[field] {
 		return userErr("field %s is set automatically (provenance) and cannot be written", field)

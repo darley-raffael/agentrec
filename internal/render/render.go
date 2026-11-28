@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/darley-raffael/agentrec/internal/rec"
 )
@@ -177,6 +178,13 @@ func Rec(t Table) string {
 				for _, c := range cols {
 					if f.Name == c {
 						fs = append(fs, f)
+					}
+				}
+			}
+			for _, c := range cols { // computed fields (e.g. derived) have no stored line
+				if len(r.GetAll(c)) == 0 {
+					for _, v := range t.values(r, c) {
+						fs = append(fs, rec.Field{Name: c, Value: v})
 					}
 				}
 			}
@@ -364,4 +372,118 @@ func (g Groups) JSON() string {
 	out := map[string]any{"type": typeOr(g.Type), "total": g.Total, "shown": len(g.Rows), "groups": groups}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	return string(b) + "\n"
+}
+
+// ---------- formats for humans (derivados-e-formatos RN-6 to RN-9) ----------
+
+func countLine(typ string, shown, total int, unit string) string {
+	if total == 1 {
+		unit = strings.TrimSuffix(unit, "s")
+	}
+	if shown == total {
+		return fmt.Sprintf("%s: %d %s", typeOr(typ), total, unit)
+	}
+	return fmt.Sprintf("%s: %d of %d %s", typeOr(typ), shown, total, unit)
+}
+
+// grid renders an aligned text table (md false) or a Markdown table.
+func grid(title string, cols []string, rows [][]string, width int, md bool) string {
+	clean := func(v string) string {
+		if md {
+			v = strings.ReplaceAll(v, "|", `\|`)
+			return strings.ReplaceAll(v, "\n", "<br>")
+		}
+		v = strings.ReplaceAll(v, "\n", "↵")
+		if r := []rune(v); width > 0 && len(r) > width {
+			v = string(r[:width-1]) + "…"
+		}
+		return v
+	}
+	head := make([]string, len(cols))
+	for i, c := range cols {
+		head[i] = clean(c)
+	}
+	body := make([][]string, len(rows))
+	for i, row := range rows {
+		body[i] = make([]string, len(cols))
+		for j := range cols {
+			if j < len(row) {
+				body[i][j] = clean(row[j])
+			}
+		}
+	}
+	var sb strings.Builder
+	sb.WriteString(title + "\n\n")
+	if md {
+		line := func(cells []string) { sb.WriteString("| " + strings.Join(cells, " | ") + " |\n") }
+		line(head)
+		seps := make([]string, len(cols))
+		for i := range seps {
+			seps[i] = "---"
+		}
+		sb.WriteString("|" + strings.Join(seps, "|") + "|\n")
+		for _, r := range body {
+			line(r)
+		}
+		return sb.String()
+	}
+	w := make([]int, len(cols))
+	for i, c := range head {
+		w[i] = utf8.RuneCountInString(c)
+	}
+	for _, r := range body {
+		for i, c := range r {
+			w[i] = max(w[i], utf8.RuneCountInString(c))
+		}
+	}
+	line := func(cells []string) {
+		var parts []string
+		for i, c := range cells {
+			parts = append(parts, c+strings.Repeat(" ", w[i]-utf8.RuneCountInString(c)))
+		}
+		sb.WriteString(strings.TrimRight(strings.Join(parts, "  "), " ") + "\n")
+	}
+	line(head)
+	seps := make([]string, len(cols))
+	for i := range seps {
+		seps[i] = strings.Repeat("-", w[i])
+	}
+	line(seps)
+	for _, r := range body {
+		line(r)
+	}
+	return sb.String()
+}
+
+func (t Table) grid(width int, md bool) string {
+	cols := t.columns()
+	rows := make([][]string, len(t.Records))
+	for i, r := range t.Records {
+		rows[i] = make([]string, len(cols))
+		for j, c := range cols {
+			rows[i][j] = strings.Join(t.values(r, c), ", ")
+		}
+	}
+	out := grid(countLine(t.Type, len(t.Records), t.Total, "records"), cols, rows, width, md)
+	for _, x := range t.Extra {
+		out += "\n" + x.grid(width, md)
+	}
+	return out
+}
+
+// Text renders an aligned table for terminals; cells longer than width
+// runes are cut with "…" (0 = no limit).
+func (t Table) Text(width int) string { return t.grid(width, false) }
+
+// Markdown renders a Markdown table.
+func (t Table) Markdown() string { return t.grid(0, true) }
+
+// Text renders the groups as an aligned table.
+func (g Groups) Text(width int) string {
+	return grid(countLine(g.Type, len(g.Rows), g.Total, "groups"), g.Cols, g.Rows, width, false)
+}
+
+// Markdown renders the groups as a Markdown table.
+func (g Groups) Markdown() string {
+	return grid(countLine(g.Type, len(g.Rows), g.Total, "groups"), g.Cols, g.Rows, 0, true)
 }

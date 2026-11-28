@@ -4,6 +4,7 @@ package schema
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +58,13 @@ type ExtRef struct {
 	Warn       bool // broken references are warnings, not errors (escritas-e-esquema RN-7)
 }
 
+// Derive is a virtual field computed from another field by a regex
+// (derivados-e-formatos RN-1): the first capture group, or the whole match.
+type Derive struct {
+	Source string
+	Re     *regexp.Regexp
+}
+
 // FieldInfo describes a field as seen in the data (used by describe and for
 // type inference when there is no %type).
 type FieldInfo struct {
@@ -90,6 +98,7 @@ type Schema struct {
 	Refs        map[string]ExtRef            // %agentrec_ref: field -> record type in another file
 	Lists       map[string]string            // %agentrec_list: field -> separator ("" = repeated field)
 	Nested      []string                     // %agentrec_nested prefixes
+	Derived     map[string]Derive            // %agentrec_derive: Field Source regex
 	FieldDocs   map[string]string            // %agentrec_doc: Field text
 	ValueDocs   map[string]map[string]string // %agentrec_doc: Field.value text
 	docOrder    []string                     // documented field or field.value, in order
@@ -159,10 +168,49 @@ func (s *Schema) checkDocs() {
 	}
 }
 
+// checkDerivedCycles drops derived fields whose sources form a cycle.
+func (s *Schema) checkDerivedCycles() {
+	for f := range s.Derived {
+		seen := map[string]bool{f: true}
+		for cur := s.Derived[f].Source; ; {
+			d, ok := s.Derived[cur]
+			if !ok {
+				break
+			}
+			if seen[cur] {
+				s.issue("%agentrec_derive", f, fmt.Sprintf("derived fields form a cycle through %s", cur), false)
+				delete(s.Derived, f)
+				break
+			}
+			seen[cur] = true
+			cur = d.Source
+		}
+	}
+}
+
+// derive computes the values of a derived field.
+func (s *Schema) derive(r *rec.Block, d Derive) []string {
+	var out []string
+	for _, v := range s.Values(r, d.Source) {
+		m := d.Re.FindStringSubmatch(v)
+		switch {
+		case m == nil:
+		case len(m) > 1 && m[1] != "":
+			out = append(out, m[1])
+		case len(m) == 1 && m[0] != "":
+			out = append(out, m[0])
+		}
+	}
+	return out
+}
+
 // Values returns the values of a field: the items of a list written on one
 // line (%agentrec_list with a separator), or one value per line otherwise
 // (listas-e-objetos RN-2, RN-5).
 func (s *Schema) Values(r *rec.Block, field string) []string {
+	if d, ok := s.Derived[field]; ok {
+		return s.derive(r, d)
+	}
 	vals := r.GetAll(field)
 	sep := s.Lists[field]
 	if sep == "" {
@@ -189,6 +237,9 @@ func SplitList(v, sep string) []string {
 // Present reports whether the record has the field, even with an empty value
 // (an empty one-line list is present, RN-3).
 func (s *Schema) Present(r *rec.Block, field string) bool {
+	if d, ok := s.Derived[field]; ok {
+		return len(s.derive(r, d)) > 0
+	}
 	_, ok := r.Get(field)
 	return ok
 }
@@ -267,12 +318,13 @@ func fieldList(v string) []string {
 // Compile builds the schema of a record set.
 func Compile(set *rec.RecordSet) *Schema {
 	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields, Refs: map[string]ExtRef{}, Lists: map[string]string{},
-		FieldDocs: map[string]string{}, ValueDocs: map[string]map[string]string{},
+		FieldDocs: map[string]string{}, ValueDocs: map[string]map[string]string{}, Derived: map[string]Derive{},
 		declared: map[string]bool{}, Records: len(set.Records)}
 	if set.Descriptor != nil {
 		s.line = set.Descriptor.Line
 		s.compileDescriptor(set.Descriptor)
 	}
+	s.checkDerivedCycles()
 	s.infer(set.Records)
 	s.checkDocs()
 	return s
@@ -435,6 +487,26 @@ func (s *Schema) agentDescriptor(name, v string) {
 		s.Lists[field] = sep
 		s.declared[field] = true
 		return
+	case "%agentrec_derive":
+		parts := strings.Fields(v)
+		if len(parts) < 3 || !rec.ValidFieldName(parts[0]) || !rec.ValidFieldName(parts[1]) {
+			s.issue(name, "", "%agentrec_derive needs a field, the source field and a regex, e.g. '%agentrec_derive: Item Id ^([^@]+)'", false)
+			return
+		}
+		field, source := parts[0], parts[1]
+		pattern := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(v, field)), source))
+		re, err := regexp.Compile(pattern)
+		switch {
+		case err != nil:
+			s.issue(name, field, fmt.Sprintf("invalid regex /%s/ for %s: %v", pattern, field, err), false)
+			return
+		case field == source:
+			s.issue(name, field, fmt.Sprintf("%s cannot be derived from itself", field), false)
+			return
+		}
+		s.Derived[field] = Derive{Source: source, Re: re}
+		s.declared[field] = true
+		return
 	case "%agentrec_doc":
 		target, text, _ := strings.Cut(v, " ")
 		text = strings.TrimSpace(text)
@@ -492,20 +564,19 @@ func (s *Schema) agentDescriptor(name, v string) {
 func (s *Schema) infer(records []*rec.Block) {
 	byName := map[string]*FieldInfo{}
 	var order []string
+	derived := make([]string, 0, len(s.Derived))
+	for f := range s.Derived {
+		derived = append(derived, f)
+	}
+	sort.Strings(derived)
 	for _, r := range records {
 		count := map[string]int{}
-		for _, f := range r.Fields() {
-			fi := byName[f.Name]
+		see := func(name string, items []string) {
+			fi := byName[name]
 			if fi == nil {
-				fi = &FieldInfo{Name: f.Name}
-				byName[f.Name] = fi
-				order = append(order, f.Name)
-			}
-			count[f.Name]++
-			items := []string{f.Value}
-			if sep := s.Lists[f.Name]; sep != "" {
-				items = SplitList(f.Value, sep)
-				count[f.Name] += len(items) // one-line lists are lists
+				fi = &FieldInfo{Name: name}
+				byName[name] = fi
+				order = append(order, name)
 			}
 			for _, v := range items {
 				if strings.Contains(v, "\n") {
@@ -519,6 +590,24 @@ func (s *Schema) infer(records []*rec.Block) {
 					}
 				}
 				fi.Inferred = mergeKind(fi.Inferred, valueKind(v))
+			}
+		}
+		for _, f := range r.Fields() {
+			if _, isDerived := s.Derived[f.Name]; isDerived {
+				continue // a stored derived field is an error (validate); its value is computed
+			}
+			count[f.Name]++
+			items := []string{f.Value}
+			if sep := s.Lists[f.Name]; sep != "" {
+				items = SplitList(f.Value, sep)
+				count[f.Name] += len(items) // one-line lists are lists
+			}
+			see(f.Name, items)
+		}
+		for _, name := range derived { // derived fields are inferred like stored ones (D-2)
+			if vals := s.derive(r, s.Derived[name]); len(vals) > 0 {
+				count[name] = len(vals)
+				see(name, vals)
 			}
 		}
 		for n, c := range count {

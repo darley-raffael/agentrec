@@ -323,8 +323,15 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 		return g.Rec(), nil
 	case "json":
 		return g.JSON(), nil
+	case "table":
+		if req.Width < 0 {
+			return "", userErr("width must be 0 or more")
+		}
+		return g.Text(req.Width), nil
+	case "md":
+		return g.Markdown(), nil
 	}
-	return "", userErr("unknown format %q; use recview, rec or json", req.Format)
+	return "", userErr("unknown format %q; use recview, rec, json, table or md", req.Format)
 }
 
 // sortRows orders groups by their group values, or by a result column given

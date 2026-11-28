@@ -95,7 +95,12 @@ func describeSet(sb *strings.Builder, set *rec.RecordSet, s *schema.Schema) {
 func fieldLine(s *schema.Schema, name string, f *schema.FieldInfo) string {
 	var parts []string
 	kind := ""
-	if ref, ok := s.Refs[name]; ok {
+	if d, ok := s.Derived[name]; ok {
+		kind = fmt.Sprintf("derived from %s by /%s/, not stored", d.Source, d.Re.String())
+		if t := s.Types[name]; t != nil {
+			kind += "; " + t.Describe()
+		}
+	} else if ref, ok := s.Refs[name]; ok {
 		kind = "reference to the key of " + ref.File
 		if ref.Type != "" {
 			kind = fmt.Sprintf("reference to %s in %s", ref.Type, ref.File)

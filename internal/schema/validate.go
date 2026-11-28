@@ -168,7 +168,15 @@ func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool,
 				add(r, s.Key, "%key", "key field appears more than once", false)
 			}
 		}
+		for name := range count {
+			if d, ok := s.Derived[name]; ok {
+				add(r, name, "%agentrec_derive", fmt.Sprintf("field %s is derived from %s and must not be stored", name, d.Source), false)
+			}
+		}
 		for _, m := range s.Mandatory {
+			if s.Derived[m].Re != nil {
+				continue // a mandatory derived field is computed, not stored
+			}
 			if count[m] == 0 {
 				add(r, m, "%mandatory", "mandatory field is missing", false)
 			}

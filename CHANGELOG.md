@@ -19,6 +19,10 @@ Todas as mudanças relevantes do agentrec. O formato segue
 - `describe` sugere ordenação quando o tipo tem campo de data e não tem `%sort`.
 - `%agentrec_ref ... warn`: referências quebradas como aviso, sem bloquear escritas.
 
+- `%agentrec_derive: Campo Origem regex`: campo virtual calculado da origem, usável em filtros,
+  projeção, ordenação, agrupamento e `--nearest`; nunca é gravado.
+- `--format table` (com `--width`) e `--format md` no `query` e no `aggregate`.
+
 ### Alterado
 
 - Numa lista gravada numa linha, um valor com o separador vira vários itens

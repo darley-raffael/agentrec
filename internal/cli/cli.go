@@ -73,7 +73,7 @@ func fileArg(cmd *cobra.Command, args []string) error {
 
 type opts struct {
 	typ, fields, sortBy, format, actor, jsonRec, groupBy, expand, nearest, per string
-	limit, expect                                                              int
+	limit, expect, width                                                       int
 	inclExp, inclSup, upsert                                                   bool
 	where, setRec, setF, appendF, unset, metrics                               []string
 }
@@ -94,7 +94,7 @@ func addActorFlag(c *cobra.Command, o *opts) {
 
 // request converts parsed flags into an ops.Request.
 func (o *opts) request() (ops.Request, error) {
-	req := ops.Request{Type: o.typ, Sort: o.sortBy, Limit: o.limit, Format: o.format,
+	req := ops.Request{Type: o.typ, Sort: o.sortBy, Limit: o.limit, Format: o.format, Width: o.width,
 		IncludeExpired: o.inclExp, IncludeSuperseded: o.inclSup}
 	if o.expect >= 0 {
 		e := o.expect
@@ -230,7 +230,8 @@ func newRoot() *cobra.Command {
 	query.Flags().StringVarP(&o.fields, "fields", "f", "", "comma-separated fields to show")
 	query.Flags().StringVar(&o.sortBy, "sort", "", "sort field; -FIELD for descending")
 	query.Flags().IntVar(&o.limit, "limit", 0, fmt.Sprintf("maximum records (default %d)", ops.DefaultLimit))
-	query.Flags().StringVar(&o.format, "format", "", "recview (default), rec or json")
+	query.Flags().StringVar(&o.format, "format", "", "recview (default), rec, json, table or md")
+	query.Flags().IntVar(&o.width, "width", 40, "with --format table: max cell width in characters (0 = no limit)")
 	query.Flags().StringVar(&o.expand, "expand", "", "comma-separated reference fields whose records are included")
 	query.Flags().StringVar(&o.nearest, "nearest", "", "FIELD=VALUE: keep only the record closest to VALUE (number or date)")
 	query.Flags().StringVar(&o.per, "per", "", "comma-separated fields: with --nearest, one record per group")
@@ -249,7 +250,8 @@ func newRoot() *cobra.Command {
 	aggregate.Flags().StringArrayVarP(&o.metrics, "metric", "m", nil, "count | sum:F | avg:F | min:F | max:F (repeatable)")
 	aggregate.Flags().StringVar(&o.sortBy, "sort", "", "result column; -COLUMN for descending (default: group values)")
 	aggregate.Flags().IntVar(&o.limit, "limit", 0, fmt.Sprintf("maximum groups (default %d)", ops.DefaultLimit))
-	aggregate.Flags().StringVar(&o.format, "format", "", "recview (default), rec or json")
+	aggregate.Flags().StringVar(&o.format, "format", "", "recview (default), rec, json, table or md")
+	aggregate.Flags().IntVar(&o.width, "width", 40, "with --format table: max cell width in characters (0 = no limit)")
 
 	insert := writeCmd("insert FILE", "Insert a record", writeHelp, true, &o, ops.Insert)
 	addTypeFlag(insert, &o)

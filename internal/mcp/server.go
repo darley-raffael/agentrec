@@ -39,7 +39,7 @@ type queryIn struct {
 	Sort    string       `json:"sort,omitempty" jsonschema:"sort field; -field for descending. Default: the %sort of the type, else file order (see describe)"`
 	Limit   int          `json:"limit,omitempty" jsonschema:"max records (default 100)"`
 	Include []string     `json:"include,omitempty"`
-	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
+	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec, json, table or md (table and md are for people)"`
 	Expand  []string     `json:"expand,omitempty" jsonschema:"reference fields whose records are included (json: objects in place)"`
 	Nearest string       `json:"nearest,omitempty" jsonschema:"keep only the record whose field is closest to a value, written FIELD=VALUE, e.g. Idade=24 (number or date field)"`
 	Per     []string     `json:"per,omitempty" jsonschema:"with nearest: one record per combination of these fields"`
@@ -54,7 +54,7 @@ type aggregateIn struct {
 	Metrics []string     `json:"metrics,omitempty" jsonschema:"count | sum:FIELD | avg:FIELD | min:FIELD | max:FIELD (default count)"`
 	Sort    string       `json:"sort,omitempty" jsonschema:"result column, e.g. -avg(Views); default: group values"`
 	Limit   int          `json:"limit,omitempty" jsonschema:"max groups (default 100)"`
-	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec or json"`
+	Format  string       `json:"format,omitempty" jsonschema:"recview (default), rec, json, table or md (table and md are for people)"`
 }
 
 type countIn struct {
@@ -227,6 +227,7 @@ func NewServer(files []string, version string) *sdk.Server {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, Fields: in.Fields, Sort: in.Sort, Limit: in.Limit,
 				IncludeExpired: exp, IncludeSuperseded: sup, Format: in.Format, Expand: in.Expand, Nearest: in.Nearest, Per: in.Per}
+			r.Width = 40 // format table: same default as the CLI
 			return result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Query(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "count", InputSchema: inputSchema[countIn](single), Description: "Count records matching where. Use it for every 'how many' question."},
@@ -240,6 +241,7 @@ func NewServer(files []string, version string) *sdk.Server {
 			exp, sup := includes(in.Include)
 			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup,
 				GroupBy: in.GroupBy, Metrics: in.Metrics, Sort: in.Sort, Limit: in.Limit, Format: in.Format}
+			r.Width = 40
 			return result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Aggregate(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "insert", InputSchema: inputSchema[insertIn](single), Description: "Insert one record. Values are validated; provenance is automatic."},
