@@ -446,6 +446,16 @@ func TestUpsertEdges(t *testing.T) {
 			t.Fatalf("key %v: %q %v", k, out, err)
 		}
 	}
+	// RN-13 (consultas-e-referencias CA-13): a key stored as 01 by hand is found by 1
+	d = doc(t, "%rec: N\n%key: Id\n%type: Id int\n\nId: 01\nObs: o\n")
+	if out, err := Upsert(d, Request{Record: map[string]any{"Id": "1", "Obs": "p"}}, env()); err != nil || out != "updated 1" {
+		t.Fatalf("hand-written key: %q %v", out, err)
+	}
+	if got := string(d.Bytes()); strings.Count(got, "Id:") != 1 || !strings.Contains(got, "Id: 01\nObs: p") {
+		t.Fatalf("hand-written key:\n%s", got)
+	}
+	_, err = Insert(d, Request{Record: map[string]any{"Id": "1.0", "Obs": "x"}}, env())
+	mustErr(t, err, "duplicate key")
 	// CA-15: an expired record is found and changed, not duplicated
 	d = doc(t, "%rec: N\n%key: Id\n%type: Expires date\n\nId: x1\nObs: o\nExpires: 2020-01-01T00:00:00-03:00\n")
 	out, err := Upsert(d, Request{Record: map[string]any{"Id": "x1", "Obs": "p"}}, env())

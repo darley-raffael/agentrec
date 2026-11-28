@@ -184,3 +184,21 @@ func TestHandEditedValidPasses(t *testing.T) {
 		t.Fatalf("unexpected: %v", errs)
 	}
 }
+
+func TestKeyNorm(t *testing.T) { // RN-13, CA-13
+	d, err := rec.Parse([]byte("%rec: N\n%key: Id\n%type: Id int\n\nId: 01\n\nId: 1\n\n%rec: R\n%type: N rec N\n\nN: 1.0\n\nN: 001\n\n%rec: T\n%key: Id\n\nId: 01\n\nId: 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errs []string
+	for _, i := range Validate(d).Errors() {
+		errs = append(errs, i.String())
+	}
+	got := strings.Join(errs, "\n")
+	if strings.Count(got, "duplicate key") != 1 || !strings.Contains(got, `N 1: field Id: duplicate key "1"`) {
+		t.Fatalf("numeric keys 01 and 1 must collide only in N (text keys in T do not):\n%s", got)
+	}
+	if strings.Contains(got, "does not exist") {
+		t.Fatalf("references 1.0 and 001 must resolve to the numeric key 1:\n%s", got)
+	}
+}

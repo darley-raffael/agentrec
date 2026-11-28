@@ -103,7 +103,7 @@ func Validate(d *rec.Document) *Result {
 			ks := map[string]bool{}
 			for _, r := range set.Records {
 				if v, ok := r.Get(s.Key); ok {
-					ks[v] = true
+					ks[s.KeyNorm(v)] = true
 				}
 			}
 			keys[set.Name] = ks
@@ -111,12 +111,12 @@ func Validate(d *rec.Document) *Result {
 	}
 	for _, set := range res.Sets {
 		s := res.Schemas[set.Name]
-		res.Issues = append(res.Issues, validateSet(s, set, keys)...)
+		res.Issues = append(res.Issues, validateSet(s, set, keys, res.Schemas)...)
 	}
 	return res
 }
 
-func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool) []Issue {
+func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool, schemas map[string]*Schema) []Issue {
 	var out []Issue
 	add := func(r *rec.Block, field, rule, msg string, warning bool) {
 		i := Issue{Type: s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning}
@@ -149,10 +149,10 @@ func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool)
 				add(r, s.Key, "%key", "key field is missing", false)
 			case 1:
 				v, _ := r.Get(s.Key)
-				if keySeen[v] {
+				if keySeen[s.KeyNorm(v)] {
 					add(r, s.Key, "%key", fmt.Sprintf("duplicate key %q", v), false)
 				}
-				keySeen[v] = true
+				keySeen[s.KeyNorm(v)] = true
 			default:
 				add(r, s.Key, "%key", "key field appears more than once", false)
 			}
@@ -189,7 +189,7 @@ func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool)
 					switch {
 					case !ok:
 						add(r, f.Name, "%type", fmt.Sprintf("reference not checked: type %s does not exist or has no %%key", t.Ref), true)
-					case !ks[f.Value]:
+					case !ks[schemas[t.Ref].KeyNorm(f.Value)]:
 						add(r, f.Name, "%type", fmt.Sprintf("%s %q does not exist", t.Ref, f.Value), false)
 					}
 				}

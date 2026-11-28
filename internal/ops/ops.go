@@ -658,7 +658,7 @@ func upsert(d *rec.Document, req Request, env Env) (string, error) {
 	key := keyVals[0]
 	var found *rec.Block
 	for _, r := range t.set.Records { // D-5: hidden records too (RN-11)
-		if v, ok := r.Get(t.sc.Key); ok && v == key {
+		if v, ok := r.Get(t.sc.Key); ok && t.sc.KeyNorm(v) == t.sc.KeyNorm(key) {
 			found = r
 			break
 		}

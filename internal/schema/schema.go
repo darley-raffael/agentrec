@@ -110,6 +110,23 @@ func (s *Schema) Known(name string) bool {
 	return false
 }
 
+// KeyNorm returns the form used to compare key values (RN-13): numeric keys
+// (int, real, range) compare by their numeric reading, so "01" and "1" are
+// the same key; other keys compare as text. The stored text never changes.
+func (s *Schema) KeyNorm(v string) string {
+	t := s.Types[s.Key]
+	if t == nil || (t.Kind != "int" && t.Kind != "real" && t.Kind != "range") {
+		return v
+	}
+	if n, ok := ParseInt(v); ok {
+		return strconv.FormatInt(n, 10)
+	}
+	if f, ok := ParseReal(v); ok {
+		return strconv.FormatFloat(f, 'g', -1, 64)
+	}
+	return v
+}
+
 // Open reports whether the type has no declared fields and no records yet,
 // in which case writes may introduce any field.
 func (s *Schema) Open() bool { return len(s.declared) == 0 && s.Records == 0 }
