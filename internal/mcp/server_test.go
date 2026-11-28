@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/darley-raffael/agentrec/internal/ops"
+	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/store"
+
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -56,7 +60,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if strings.Join(names, ",") != "count,delete,describe,insert,query,update,validate" {
+	if strings.Join(names, ",") != "count,delete,describe,insert,query,update,upsert,validate" {
 		t.Fatalf("tools: %v", names)
 	}
 
@@ -117,6 +121,49 @@ func TestTools(t *testing.T) {
 	if out, isErr = call(t, cs, "delete", map[string]any{"where": []any{map[string]any{"field": "Id", "op": "eq", "value": "f3"}}}); isErr || out != "1 record deleted: f3" {
 		t.Fatal(out)
 	}
+}
+
+func TestUpsert(t *testing.T) { // RN-14, CA-17
+	dir := t.TempDir()
+	const start = "%rec: Fact\n%key: Id\n%type: Confidence enum high low\n\nId: f1\nText: Uses Go\nConfidence: high\nTags: a\n"
+	viaMCP, viaOps := filepath.Join(dir, "mcp.rec"), filepath.Join(dir, "ops.rec")
+	_ = os.WriteFile(viaMCP, []byte(start), 0o644)
+	_ = os.WriteFile(viaOps, []byte(start), 0o644)
+	cs := connect(t, viaMCP)
+	inputs := []map[string]any{
+		{"Id": "f2", "Text": "Uses Redis", "Confidence": "low"},
+		{"Id": "f1", "Confidence": "low", "Tags": nil},
+	}
+	for i, wantOut := range []string{"inserted f2", "updated f1"} {
+		out, isErr := call(t, cs, "upsert", map[string]any{"record": inputs[i], "actor": "agent:x"})
+		if isErr || out != wantOut {
+			t.Fatalf("mcp upsert %d: %q", i, out)
+		}
+		if _, err := store.Write(viaOps, false, store.Options{}, func(d *rec.Document) (string, error) {
+			return ops.Upsert(d, ops.Request{Record: inputs[i]}, ops.Env{Actor: "agent:x"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _ := os.ReadFile(viaMCP)
+	b, _ := os.ReadFile(viaOps)
+	if stripTimes(string(a)) != stripTimes(string(b)) {
+		t.Fatalf("MCP and CLI path differ:\n%s\n---\n%s", a, b)
+	}
+	if out, isErr := call(t, cs, "upsert", map[string]any{"record": map[string]any{"Text": "no key"}}); !isErr || !strings.Contains(out, "key field Id") {
+		t.Fatal(out)
+	}
+}
+
+// stripTimes drops provenance timestamps, which differ between two runs.
+func stripTimes(s string) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if !strings.HasPrefix(l, "Created_at:") && !strings.HasPrefix(l, "Updated_at:") {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func TestSeveralFiles(t *testing.T) {

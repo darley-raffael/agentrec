@@ -55,6 +55,13 @@ type insertIn struct {
 	Actor  string         `json:"actor,omitempty" jsonschema:"who changes (default: client name)"`
 }
 
+type upsertIn struct {
+	File   string         `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Type   string         `json:"type,omitempty" jsonschema:"record type (when several)"`
+	Record map[string]any `json:"record" jsonschema:"key field plus the fields to write; null removes a field; arrays for list fields"`
+	Actor  string         `json:"actor,omitempty" jsonschema:"who changes (default: client name)"`
+}
+
 type updateIn struct {
 	File    string         `json:"file,omitempty" jsonschema:"data file (when several)"`
 	Type    string         `json:"type,omitempty" jsonschema:"record type (when several)"`
@@ -212,6 +219,12 @@ func NewServer(files []string, version string) *sdk.Server {
 			r := ops.Request{Type: in.Type, Record: in.Record}
 			env := ops.Env{Actor: actorOf(req, in.Actor)}
 			return result(s.write(in.File, true, func(d *rec.Document) (string, error) { return ops.Insert(d, r, env) }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "upsert", InputSchema: inputSchema[upsertIn](single), Description: "Write one record by its key: creates it if the key does not exist, otherwise changes only the fields sent (null removes a field) and keeps the others. Needs %key; the key is required in record."},
+		func(ctx context.Context, req *sdk.CallToolRequest, in upsertIn) (*sdk.CallToolResult, any, error) {
+			r := ops.Request{Type: in.Type, Record: in.Record}
+			env := ops.Env{Actor: actorOf(req, in.Actor)}
+			return result(s.write(in.File, false, func(d *rec.Document) (string, error) { return ops.Upsert(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "update", InputSchema: inputSchema[updateIn](single), Description: "Change records matching where. set replaces values (null removes the field); append adds to a list field (creating it). Never set and append the same field."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in updateIn) (*sdk.CallToolResult, any, error) {

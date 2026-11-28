@@ -61,6 +61,8 @@ func run(t *testing.T, env []string, args ...string) res {
 func TestEndToEnd(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "tasks.rec")
 	actor := []string{"AGENTREC_ACTOR=agent:e2e"}
+	fk := filepath.Join(t.TempDir(), "keyed.rec")
+	_ = os.WriteFile(fk, []byte("%rec: Task\n%key: Id\n"), 0o644)
 
 	if r := run(t, nil, "insert", f, "-t", "Task", "-s", "Id=t1", "-s", "Title=Write spec"); r.code != 1 || !strings.Contains(r.err, "actor is required") {
 		t.Fatalf("insert without actor: %+v", r)
@@ -87,6 +89,13 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=x", "--unset", "Status"}, 1, "use --set OR --unset"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Nope=1"}, 1, `unknown field "Nope"`},
 		{[]string{"query", f, "-w", "Status like x"}, 1, "unknown operator"},
+		{[]string{"upsert", fk, "-t", "Task", "-s", "Id=t3", "-s", "Title=Upsert", "-s", "Status=pending", "-s", "Tags=a"}, 0, "inserted t3"},
+		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Status=done", "--unset", "Tags"}, 0, "updated t3"},
+		{[]string{"query", fk, "-w", "Id = t3", "--format", "rec", "-f", "Title,Status"}, 0, "Status: done\nTitle: Upsert\n"},
+		{[]string{"describe", fk}, 0, "Type Task: 1 records"},
+		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Tags=x", "--unset", "Tags"}, 1, "use -s/--json OR --unset for field Tags"},
+		{[]string{"upsert", fk, "--json", `{"Id":"t3","Status":"doing"}`}, 0, "updated t3"},
+		{[]string{"delete", fk, "-w", "Id = t3"}, 0, "1 record deleted"},
 		{[]string{"delete", f, "-w", "Id = t2"}, 0, "1 record deleted"},
 		{[]string{"validate", f}, 0, "1 records in 1 types: 0 errors"},
 		{[]string{"describe", f}, 0, "Type Task: 1 records."},
@@ -102,6 +111,9 @@ func TestEndToEnd(t *testing.T) {
 		if r.code != s.code || !strings.Contains(text, s.out) {
 			t.Fatalf("%v: code %d (want %d)\nstdout: %s\nstderr: %s\nwant: %q", s.args, r.code, s.code, r.out, r.err, s.out)
 		}
+	}
+	if r := run(t, nil, "upsert", fk, "-s", "Id=t1"); r.code != 1 || !strings.Contains(r.err, "actor is required") {
+		t.Fatalf("upsert without actor: %+v", r)
 	}
 	data, _ := os.ReadFile(f)
 	if !strings.Contains(string(data), "Created_by: agent:e2e") || !strings.Contains(string(data), "Updated_by: agent:e2e") {

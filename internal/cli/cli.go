@@ -63,7 +63,7 @@ func fileArg(cmd *cobra.Command, args []string) error {
 type opts struct {
 	typ, fields, sortBy, format, actor, jsonRec string
 	limit                                       int
-	inclExp, inclSup                            bool
+	inclExp, inclSup, upsert                    bool
 	where, setRec, setF, appendF, unset         []string
 }
 
@@ -101,15 +101,6 @@ func (o *opts) request() (ops.Request, error) {
 	if req.Set, err = assignments(o.setF); err != nil {
 		return req, err
 	}
-	for _, u := range o.unset {
-		if req.Set == nil {
-			req.Set = map[string]any{}
-		}
-		if _, dup := req.Set[u]; dup {
-			return req, userErr("use --set OR --unset for field %s, not both", u)
-		}
-		req.Set[u] = nil
-	}
 	if req.Append, err = assignments(o.appendF); err != nil {
 		return req, err
 	}
@@ -119,6 +110,21 @@ func (o *opts) request() (ops.Request, error) {
 		}
 	} else if req.Record, err = assignments(o.setRec); err != nil {
 		return req, err
+	}
+	// --unset removes fields: in update it goes to Set; in upsert, which
+	// writes a single record map, it goes to Record as null (D-7).
+	dest, flag := &req.Set, "--set"
+	if o.upsert {
+		dest, flag = &req.Record, "-s/--json"
+	}
+	for _, u := range o.unset {
+		if *dest == nil {
+			*dest = map[string]any{}
+		}
+		if _, dup := (*dest)[u]; dup {
+			return req, userErr("use %s OR --unset for field %s, not both", flag, u)
+		}
+		(*dest)[u] = nil
 	}
 	return req, nil
 }
@@ -215,6 +221,17 @@ func newRoot() *cobra.Command {
 	update.Flags().StringArrayVar(&o.unset, "unset", nil, "FIELD removes the field (repeatable)")
 	addActorFlag(update, &o)
 
+	upsert := writeCmd("upsert FILE", "Insert a record, or change the one with the same key",
+		"Finds the record by its %key. If it does not exist, creates it like insert; if it\n"+
+			"exists, changes only the fields given (--unset removes one) and keeps the others.\n\n"+writeHelp,
+		false, &o, ops.Upsert)
+	upsert.PreRun = func(*cobra.Command, []string) { o.upsert = true }
+	addTypeFlag(upsert, &o)
+	upsert.Flags().StringArrayVarP(&o.setRec, "set", "s", nil, "FIELD=VALUE (repeatable; the key field is required)")
+	upsert.Flags().StringVar(&o.jsonRec, "json", "", "the record as a JSON object (null removes a field)")
+	upsert.Flags().StringArrayVar(&o.unset, "unset", nil, "FIELD removes the field (repeatable)")
+	addActorFlag(upsert, &o)
+
 	del := writeCmd("delete FILE", "Delete records matching conditions", condHelp, false, &o, ops.Delete)
 	addTypeFlag(del, &o)
 	addWhereFlags(del, &o)
@@ -253,7 +270,7 @@ func newRoot() *cobra.Command {
 		Run: func(cmd *cobra.Command, _ []string) { fmt.Fprintln(cmd.OutOrStdout(), "agentrec", Version) },
 	}
 
-	root.AddCommand(describe, query, count, insert, update, del, validate, mcpCmd, version)
+	root.AddCommand(describe, query, count, insert, update, upsert, del, validate, mcpCmd, version)
 	return root
 }
 

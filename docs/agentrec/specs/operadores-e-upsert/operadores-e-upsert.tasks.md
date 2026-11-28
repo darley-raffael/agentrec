@@ -4,11 +4,14 @@
 > Plano: [operadores-e-upsert.plan.md](operadores-e-upsert.plan.md).
 
 ## Onde parei
-- Última tarefa concluída: 4 (etapa de operadores completa, aguardando revisão e commit).
-- Próxima ação: tarefa 5 (extrair `prepareChanges`/`applyChanges` do `update`).
-- Nota: `-w 'Area in'` sem valor cai na mensagem genérica "operator in needs a value" do parser;
-  `-w 'Area in ,'` dá "needs at least one value". Os dois recusam, como pede o CA-6.
-- Em aberto: nada.
+- Última tarefa concluída: 8 (etapa do `upsert` completa, aguardando revisão e commit).
+- Próxima ação: tarefa 9 (documentação).
+- Notas:
+  - Tarefa 4: `-w 'Area in'` sem valor cai na mensagem genérica "operator in needs a value" do
+    parser; `-w 'Area in ,'` dá "needs at least one value". Os dois recusam, como pede o CA-6.
+  - Tarefa 8: o CA-17 compara o arquivo gravado pela ferramenta MCP com o gravado por
+    `store.Write` + `ops.Upsert`, o mesmo caminho da CLI, ignorando só as datas de proveniência.
+    O pacote `mcp` não pode importar `cli` (ciclo).
 
 ## Tarefas
 - [x] 1. `gte`/`lte` no filtro: `Ops`, `cliOps` (`>=`, `<=`, `gte`, `lte`), `Compile` e `match`
@@ -29,17 +32,17 @@
   operadores novos (cobre RN-6, RN-7)
   - Verificação: `go test ./internal/mcp` com o esquema contendo `in`, `nin`, `gte` e `lte`, e
     uma chamada de `query` com `in` em array dando o mesmo resultado da CLI (CA-10).
-- [ ] 5. Extrair `prepareChanges`/`applyChanges` do `update`, sem mudar o comportamento (D-6)
+- [x] 5. Extrair `prepareChanges`/`applyChanges` do `update`, sem mudar o comportamento (D-6)
   - Verificação: `go test ./...` passa sem alterar nenhum teste existente.
-- [ ] 6. `ops.Upsert`: busca pela chave normalizada em todos os registros, criação pelo `insert`,
+- [x] 6. `ops.Upsert`: busca pela chave normalizada em todos os registros, criação pelo `insert`,
   alteração pelo `set`, "nothing to change", aviso de registro oculto, respostas
   `inserted`/`updated` (cobre RN-8 a RN-13; D-5, D-6)
   - Verificação: `go test ./internal/ops` com CA-11 a CA-16, incluindo tipo sem `%key`, chave
     ausente, `%auto` não gerando chave, registro expirado e arquivo inalterado após falha.
-- [ ] 7. Comando `upsert` na CLI: `-t`, `-s`, `--json`, `--unset` (nulo no registro) e `--actor`;
+- [x] 7. Comando `upsert` na CLI: `-t`, `-s`, `--json`, `--unset` (nulo no registro) e `--actor`;
   `-s` e `--unset` no mesmo campo recusados (cobre RN-14; D-7, D-8)
   - Verificação: passos em `cli_test.go` para criar, alterar, `--unset` e erro sem ator (código 1).
-- [ ] 8. Ferramenta `upsert` no MCP, com descrição para o modelo (cobre RN-14)
+- [x] 8. Ferramenta `upsert` no MCP, com descrição para o modelo (cobre RN-14)
   - Verificação: `go test ./internal/mcp` com criação e alteração, e o arquivo final igual ao
     produzido pela CLI para a mesma entrada (CA-17).
 - [ ] 9. Documentação: `docs/agentrec/operacoes.md` (oito operações, tabela de operadores,

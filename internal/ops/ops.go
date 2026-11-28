@@ -6,6 +6,7 @@ package ops
 import (
 	"crypto/rand"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -532,6 +533,59 @@ func summary(verb string, sc *schema.Schema, recs []*rec.Block) string {
 	return s + ": " + strings.Join(ids, ", ")
 }
 
+// change is a converted set or append for one field.
+type change struct {
+	field string
+	vals  []string
+}
+
+// prepareChanges checks and converts set/append values (shared by update and
+// upsert). A nil set value means "remove the field".
+func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, err error) {
+	for _, k := range t.orderedKeys(set) {
+		if err := t.checkWritable(k, true); err != nil {
+			return nil, nil, err
+		}
+		vals, err := values(k, set[k])
+		if err == nil {
+			vals, err = t.convertAll(k, vals)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		sets = append(sets, change{k, vals})
+	}
+	for _, k := range t.orderedKeys(app) {
+		if err := t.checkWritable(k, true); err != nil {
+			return nil, nil, err
+		}
+		vals, err := values(k, app[k])
+		if err == nil {
+			vals, err = t.convertAll(k, vals)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(vals) == 0 {
+			return nil, nil, userErr("append to %s needs at least one value", k)
+		}
+		apps = append(apps, change{k, vals})
+	}
+	return sets, apps, nil
+}
+
+// applyChanges applies prepared changes to one record and stamps it.
+func (t *target) applyChanges(r *rec.Block, sets, apps []change, actor string, now time.Time) {
+	tail := t.sc.Agent.Provenance()
+	for _, c := range sets {
+		r.Set(c.field, c.vals, tail)
+	}
+	for _, c := range apps {
+		r.Append(c.field, c.vals, tail)
+	}
+	agent.Stamp(t.sc, r, actor, now, false)
+}
+
 func update(d *rec.Document, req Request, env Env) (string, error) {
 	if err := requireActor(env); err != nil {
 		return "", err
@@ -552,60 +606,95 @@ func update(d *rec.Document, req Request, env Env) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	type change struct {
-		field string
-		vals  []string
-	}
-	var sets, apps []change
-	for _, k := range t.orderedKeys(set) {
-		if err := t.checkWritable(k, true); err != nil {
-			return "", err
-		}
-		vals, err := values(k, set[k])
-		if err == nil {
-			vals, err = t.convertAll(k, vals)
-		}
-		if err != nil {
-			return "", err
-		}
-		sets = append(sets, change{k, vals})
-	}
-	for _, k := range t.orderedKeys(app) {
-		if err := t.checkWritable(k, true); err != nil {
-			return "", err
-		}
-		vals, err := values(k, app[k])
-		if err == nil {
-			vals, err = t.convertAll(k, vals)
-		}
-		if err != nil {
-			return "", err
-		}
-		if len(vals) == 0 {
-			return "", userErr("append to %s needs at least one value", k)
-		}
-		apps = append(apps, change{k, vals})
+	sets, apps, err := t.prepareChanges(set, app)
+	if err != nil {
+		return "", err
 	}
 	recs, err := t.selectRecords(req, env)
 	if err != nil {
 		return "", err
 	}
 	hint := t.hiddenHint(req, env, len(recs))
-	tail := t.sc.Agent.Provenance()
 	now := env.now()
 	for _, r := range recs {
-		for _, c := range sets {
-			r.Set(c.field, c.vals, tail)
-		}
-		for _, c := range apps {
-			r.Append(c.field, c.vals, tail)
-		}
-		agent.Stamp(t.sc, r, env.Actor, now, false)
+		t.applyChanges(r, sets, apps, env.Actor, now)
 	}
 	if len(recs) > 0 {
 		t.ensureAllowed()
 	}
 	return summary("updated", t.sc, recs) + hint, nil
+}
+
+// upsert creates the record with the given key, or changes only the given
+// fields of the existing one (RN-8 to RN-13).
+func upsert(d *rec.Document, req Request, env Env) (string, error) {
+	if err := requireActor(env); err != nil {
+		return "", err
+	}
+	if len(req.Record) == 0 {
+		return "", userErr("record is empty: pass the key and the fields to write")
+	}
+	if len(d.Sets()) == 0 {
+		return "", userErr("upsert needs a record type with %%key; the file has none yet (use insert, or declare %%rec and %%key)")
+	}
+	t, err := resolve(d, req.Type)
+	if err != nil {
+		return "", err
+	}
+	if t.sc.Key == "" {
+		return "", userErr("upsert finds the record by its key, but %s has no %%key; use insert/update, or declare %%key", labelOf(t.set))
+	}
+	fields := flatten(req.Record)
+	keyVals, err := values(t.sc.Key, fields[t.sc.Key])
+	if err == nil && len(keyVals) != 1 {
+		err = userErr("upsert needs exactly one value for the key field %s in the record", t.sc.Key)
+	}
+	if err == nil {
+		keyVals, err = t.convertAll(t.sc.Key, keyVals)
+	}
+	if err != nil {
+		return "", err
+	}
+	key := keyVals[0]
+	var found *rec.Block
+	for _, r := range t.set.Records { // D-5: hidden records too (RN-11)
+		if v, ok := r.Get(t.sc.Key); ok && v == key {
+			found = r
+			break
+		}
+	}
+	if found == nil {
+		create := map[string]any{}
+		for k, v := range fields {
+			if v != nil {
+				create[k] = v
+			}
+		}
+		create[t.sc.Key] = key
+		return insert(d, Request{Type: req.Type, Record: create}, env)
+	}
+	set := map[string]any{}
+	for k, v := range fields {
+		if k != t.sc.Key {
+			set[k] = v
+		}
+	}
+	if len(set) == 0 {
+		return "", userErr("nothing to change: %s %s exists and only the key was sent", labelOf(t.set), key)
+	}
+	sets, _, err := t.prepareChanges(set, nil)
+	if err != nil {
+		return "", err
+	}
+	now := env.now()
+	hidden := !slices.Contains(agent.Active(t.sc, t.set.Records, now, false, false), found)
+	t.applyChanges(found, sets, nil, env.Actor, now)
+	t.ensureAllowed()
+	out := "updated " + key
+	if hidden {
+		out += " (it was expired or superseded and stays hidden)"
+	}
+	return out, nil
 }
 
 func deleteRecords(d *rec.Document, req Request, env Env) (string, error) {
@@ -673,6 +762,11 @@ func Insert(d *rec.Document, req Request, env Env) (string, error) {
 // Update changes matching records (RN-17, RN-18, RN-19).
 func Update(d *rec.Document, req Request, env Env) (string, error) {
 	return atomically(d, update, req, env)
+}
+
+// Upsert inserts a record or changes the one with the same key (RN-8).
+func Upsert(d *rec.Document, req Request, env Env) (string, error) {
+	return atomically(d, upsert, req, env)
 }
 
 // Delete removes matching records (RN-18, RN-19).

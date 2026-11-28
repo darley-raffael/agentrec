@@ -385,3 +385,74 @@ func TestProhibit(t *testing.T) {
 	_, err := Insert(d, Request{Record: map[string]any{"Id": "2", "Secret": "x"}}, env())
 	mustErr(t, err, "field is prohibited")
 }
+
+func TestUpsert(t *testing.T) { // RN-8 to RN-13
+	d := doc(t, tasks)
+	out, err := Upsert(d, Request{Record: map[string]any{"Id": "t9", "Title": "New", "Status": "doing"}}, env())
+	if err != nil || out != "inserted t9" { // CA-11
+		t.Fatalf("create: %q %v", out, err)
+	}
+	if !strings.Contains(string(d.Bytes()), "Id: t9\nTitle: New\nStatus: doing\nCreated_by: agent:test") {
+		t.Fatalf("created record:\n%s", d.Bytes())
+	}
+	out, err = Upsert(d, Request{Record: map[string]any{"Id": "t1", "Status": "done"}}, env())
+	if err != nil || out != "updated t1" { // CA-12
+		t.Fatalf("change: %q %v", out, err)
+	}
+	want := "Id: t1\nTitle: Write spec\nStatus: done\nPoints: 3\nUpdated_by: agent:test\nUpdated_at: 2026-11-27T15:04:05-03:00\n"
+	if !strings.Contains(string(d.Bytes()), want) {
+		t.Fatalf("changed record:\n%s", d.Bytes())
+	}
+	before := string(d.Bytes())
+	_, err = Upsert(d, Request{Record: map[string]any{"Id": "t1"}}, env())
+	mustErr(t, err, "nothing to change")
+	_, err = Upsert(d, Request{Record: map[string]any{"Id": "t1", "Status": "feito"}}, env()) // CA-16
+	mustErr(t, err, `"feito" is not allowed`)
+	_, err = Upsert(d, Request{Record: map[string]any{"Id": "t1", "Nope": "x"}}, env())
+	mustErr(t, err, `unknown field "Nope"`)
+	_, err = Upsert(d, Request{Record: map[string]any{"Id": "t1", "Status": "done"}}, Env{})
+	mustErr(t, err, "actor is required")
+	_, err = Upsert(d, Request{Record: map[string]any{"Id": "t8", "Status": "done"}}, env())
+	mustErr(t, err, "mandatory field is missing")                                 // creation follows insert rules
+	_, err = Upsert(d, Request{Record: map[string]any{"Title": "no key"}}, env()) // CA-14
+	mustErr(t, err, "exactly one value for the key field Id")
+	_, err = Upsert(d, Request{Record: map[string]any{"Id": []any{"a", "b"}, "Title": "x"}}, env())
+	mustErr(t, err, "exactly one value for the key field Id")
+	if string(d.Bytes()) != before {
+		t.Fatal("failed upserts must not change the document")
+	}
+}
+
+func TestUpsertEdges(t *testing.T) {
+	// CA-13: a sent list replaces the whole list; null removes the field
+	d := doc(t, "%rec: N\n%key: Id\n\nId: x1\nTags: a\nTags: b\nObs: o\n")
+	if out, err := Upsert(d, Request{Record: map[string]any{"Id": "x1", "Tags": []any{"c"}, "Obs": nil}}, env()); err != nil || out != "updated x1" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if got := string(d.Bytes()); !strings.Contains(got, "Id: x1\nTags: c\nUpdated_by") || strings.Contains(got, "Obs") {
+		t.Fatalf("list/unset:\n%s", got)
+	}
+	// CA-14: no %key; %auto does not make up the key
+	_, err := Upsert(doc(t, "%rec: N\n\nA: 1\n"), Request{Record: map[string]any{"A": "2"}}, env())
+	mustErr(t, err, "has no %key")
+	_, err = Upsert(doc(t, "%rec: N\n%key: Id\n%auto: Id\n%type: Id int\n\nId: 1\nObs: o\n"), Request{Record: map[string]any{"Obs": "p"}}, env())
+	mustErr(t, err, "exactly one value for the key field Id")
+	_, err = Upsert(doc(t, ""), Request{Type: "N", Record: map[string]any{"Id": "1"}}, env())
+	mustErr(t, err, "needs a record type with %key")
+	// D-5: the key is normalized by its type before the lookup
+	d = doc(t, "%rec: N\n%key: Id\n%type: Id int\n\nId: 7\nObs: o\n")
+	for _, k := range []any{"07", 7.0} {
+		if out, err := Upsert(d, Request{Record: map[string]any{"Id": k, "Obs": "p"}}, env()); err != nil || out != "updated 7" {
+			t.Fatalf("key %v: %q %v", k, out, err)
+		}
+	}
+	// CA-15: an expired record is found and changed, not duplicated
+	d = doc(t, "%rec: N\n%key: Id\n%type: Expires date\n\nId: x1\nObs: o\nExpires: 2020-01-01T00:00:00-03:00\n")
+	out, err := Upsert(d, Request{Record: map[string]any{"Id": "x1", "Obs": "p"}}, env())
+	if err != nil || out != "updated x1 (it was expired or superseded and stays hidden)" {
+		t.Fatalf("%q %v", out, err)
+	}
+	if got := string(d.Bytes()); strings.Count(got, "Id: x1") != 1 || !strings.Contains(got, "Obs: p") {
+		t.Fatalf("expired:\n%s", got)
+	}
+}
