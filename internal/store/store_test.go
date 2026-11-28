@@ -165,3 +165,17 @@ func TestSyntaxErrorBlocksWrite(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestLockFileIsHidden(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "memoria.rec")
+	if _, err := Write(p, true, Options{}, func(d *rec.Document) (string, error) { return "", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".memoria.rec.lock")); err != nil {
+		t.Fatalf("hidden lock file missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "memoria.rec.lock")); err == nil {
+		t.Fatal("the old visible lock name must not be used")
+	}
+}

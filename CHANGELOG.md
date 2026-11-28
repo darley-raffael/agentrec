@@ -11,6 +11,13 @@ Todas as mudanças relevantes do agentrec. O formato segue
 - Scripts de instalação e atualização: `curl -fsSL .../install.sh | sh` (Linux e macOS) e
   `irm .../install.ps1 | iex` (Windows), com checksum conferido.
 
+### Alterado
+
+- O arquivo de trava passou a ser oculto: `.memoria.rec.lock` em vez de `memoria.rec.lock` (no
+  Windows, também com o atributo de oculto). Os `memoria.rec.lock` antigos podem ser apagados
+  depois de atualizar; enquanto houver um agentrec 0.2.0 ou anterior gravando no mesmo arquivo,
+  ele e a versão nova não se enxergam na trava.
+
 ## [0.2.0] - 2026-11-28
 
 ### Adicionado

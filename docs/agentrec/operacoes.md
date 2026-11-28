@@ -106,7 +106,9 @@ As flags podem vir antes ou depois do arquivo. Cada comando tem `--help`.
 - **Valores:** `\n` dentro de um valor vira quebra de linha. Repita o campo (`-s Tags=a -s Tags=b`)
   para criar uma lista. `--json '{...}'` aceita o registro inteiro.
 - **Trava:** escritas esperam até 5 s pela trava do arquivo; `AGENTREC_LOCK_TIMEOUT=30s` muda o
-  limite. A trava usa o arquivo `ARQUIVO.lock`; ponha `*.lock` no `.gitignore` do seu projeto.
+  limite. A trava usa um arquivo oculto ao lado do dado (`.memoria.rec.lock`; no Windows, com o
+  atributo de oculto). Ele é vazio e fica depois da escrita de propósito: apagá-lo permitiria que
+  dois processos tivessem a trava ao mesmo tempo. Ponha `*.lock` no `.gitignore` do seu projeto.
 
 Códigos de saída: `0` sucesso; `1` erro de uso ou de validação; `2` conflito ou arquivo travado
 (pode repetir); `3` erro interno.
@@ -139,7 +141,7 @@ Em clientes configurados por JSON:
 
 ## Concorrência e segurança do arquivo
 
-- Toda escrita trava `ARQUIVO.lock`, relê o arquivo, aplica a mudança e valida. Antes de gravar,
+- Toda escrita trava `.ARQUIVO.lock`, relê o arquivo, aplica a mudança e valida. Antes de gravar,
   confere se o arquivo mudou desde a leitura; se mudou, devolve código 2 ("file changed since
   it was read; retry").
 - A gravação é atômica: arquivo temporário, `fsync` e `rename`, preservando as permissões. No

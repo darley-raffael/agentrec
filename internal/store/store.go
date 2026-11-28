@@ -42,6 +42,13 @@ func userErr(format string, a ...any) error {
 
 func internal(err error) error { return &ops.Error{Code: ops.CodeInternal, Msg: err.Error()} }
 
+// LockPath is the lock file of a data file: a hidden file next to it
+// (".memoria.rec.lock"). It is kept after the write on purpose: deleting it
+// would let two writers hold locks on different files at the same time.
+func LockPath(path string) string {
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")
+}
+
 func parse(path string, data []byte) (*rec.Document, error) {
 	d, err := rec.Parse(data)
 	if err != nil {
@@ -76,17 +83,19 @@ func Write(path string, create bool, opts Options, fn func(*rec.Document) (strin
 			opts.LockTimeout = v
 		}
 	}
-	lock := flock.New(path + ".lock")
+	lockPath := LockPath(path)
+	lock := flock.New(lockPath)
 	ctx, cancel := context.WithTimeout(context.Background(), opts.LockTimeout)
 	defer cancel()
 	ok, err := lock.TryLockContext(ctx, 20*time.Millisecond)
 	if err != nil || !ok {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
-			return "", userErr("cannot create lock file %s.lock: %v", path, err)
+			return "", userErr("cannot create lock file %s: %v", lockPath, err)
 		}
 		return "", conflict("file %s is locked by another writer; retry", path)
 	}
 	defer lock.Unlock() //nolint:errcheck
+	hide(lockPath)
 
 	old, err := os.ReadFile(path)
 	exists := err == nil
