@@ -206,6 +206,9 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 			return "", err
 		}
 	}
+	if err := checkWidth(req); err != nil {
+		return "", err
+	}
 	switch req.Format {
 	case "", "recview":
 		return render.Recview(tbl), nil
@@ -214,9 +217,6 @@ func Query(d *rec.Document, req Request, env Env) (string, error) {
 	case "json":
 		return render.JSON(tbl), nil
 	case "table":
-		if req.Width < 0 {
-			return "", userErr("width must be 0 or more")
-		}
 		return tbl.Text(req.Width), nil
 	case "md":
 		return tbl.Markdown(), nil
@@ -631,6 +631,10 @@ type change struct {
 // upsert). A nil set value means "remove the field".
 func (t *target) prepareChanges(set, app map[string]any) (sets, apps []change, err error) {
 	for _, k := range t.orderedKeys(set) {
+		if _, derived := t.sc.Derived[k]; derived && set[k] == nil {
+			sets = append(sets, change{k, nil}) // removing a derived field stored by hand is allowed
+			continue
+		}
 		if err := t.checkWritable(k, true); err != nil {
 			return nil, nil, err
 		}
@@ -840,6 +844,15 @@ func deleteRecords(d *rec.Document, req Request, env Env) (string, error) {
 		d.Remove(r)
 	}
 	return summary("deleted", t.sc, recs) + hint, nil
+}
+
+// checkWidth validates the cell width of --format table: 0 (no limit) or at
+// least 3, so that a cut cell keeps something before the "…".
+func checkWidth(req Request) error {
+	if req.Width != 0 && req.Width < 3 {
+		return userErr("width must be 0 (no limit) or at least 3")
+	}
+	return nil
 }
 
 // checkExpect enforces the expected number of affected records

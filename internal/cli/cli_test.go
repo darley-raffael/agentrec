@@ -100,7 +100,7 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"query", f, "-w", "Status like x"}, 1, "unknown operator"},
 		{[]string{"upsert", fk, "-t", "Task", "-s", "Id=t3", "-s", "Title=Upsert", "-s", "Status=pending", "-s", "Tags=a"}, 0, "inserted t3"},
 		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Status=done", "--unset", "Tags"}, 0, "updated t3"},
-		{[]string{"query", fk, "-w", "Id = t3", "--format", "rec", "-f", "Title,Status"}, 0, "Status: done\nTitle: Upsert\n"},
+		{[]string{"query", fk, "-w", "Id = t3", "--format", "rec", "-f", "Title,Status"}, 0, "Title: Upsert\nStatus: done\n"}, // rec follows the projection order
 		{[]string{"describe", fk}, 0, "Type Task: 1 records"},
 		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Tags=x", "--unset", "Tags"}, 1, "use -s/--json OR --unset for field Tags"},
 		{[]string{"upsert", fk, "--json", `{"Id":"t3","Status":"doing"}`}, 0, "updated t3"},

@@ -315,6 +315,9 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 	if len(rows) > limit {
 		rows = rows[:limit]
 	}
+	if err := checkWidth(req); err != nil {
+		return "", err
+	}
 	g := render.Groups{Type: t.set.Name, Total: total, Cols: cols, Rows: rows, Metric: metricCols}
 	switch req.Format {
 	case "", "recview":
@@ -324,9 +327,6 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 	case "json":
 		return g.JSON(), nil
 	case "table":
-		if req.Width < 0 {
-			return "", userErr("width must be 0 or more")
-		}
 		return g.Text(req.Width), nil
 	case "md":
 		return g.Markdown(), nil

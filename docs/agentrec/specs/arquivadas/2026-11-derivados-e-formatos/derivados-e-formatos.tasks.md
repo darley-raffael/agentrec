@@ -5,10 +5,9 @@
 > [derivados-e-formatos.plan.md](derivados-e-formatos.plan.md).
 
 ## Onde parei
-- Última tarefa concluída: nenhuma.
-- Próxima ação: tarefa 1.
+- Última tarefa concluída: 3 (spec fechada e arquivada).
 
 ## Tarefas
 - [x] 1. `%agentrec_derive` (RN-1 a RN-5; D-1 a D-4) — CA-1 a CA-5
 - [x] 2. `--format table`/`md` e `--width` (RN-6 a RN-9; D-5) — CA-6 a CA-8
-- [ ] 3. Docs, changelog, revisão, rastreabilidade e arquivamento
+- [x] 3. Docs, changelog, revisão, rastreabilidade e arquivamento

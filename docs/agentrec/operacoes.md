@@ -102,7 +102,7 @@ f2|Value with \| a bar|
   itens de qualquer lista, mesmo de uma lista gravada numa linha com outro separador.
 
 Para pessoas, `--format table` (colunas alinhadas; células cortadas em `--width` caracteres,
-padrão 40, `0` desliga) e `--format md` (tabela Markdown, para colar em notas) valem no `query` e
+padrão 40, mínimo 3, `0` desliga; caracteres largos como emoji podem desalinhar) e `--format md` (tabela Markdown, para colar em notas) valem no `query` e
 no `aggregate`.
 
 `--format rec` e `--format json` também estão disponíveis e diferenciam campo vazio de campo

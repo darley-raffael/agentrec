@@ -124,7 +124,8 @@ Em vez de repetir `Item: C007` em todo registro, declare um campo derivado:
   `describe`. Só sai no resultado quando é projetado (`-f Id,Item`).
 - O tipo pode ser declarado com `%agentrec_type`; sem isso, é inferido dos valores.
 - O campo nunca é gravado: escrever nele é recusado e um registro que o tenha gravado é erro no
-  `validate`.
+  `validate`. Para migrar um arquivo que já tinha o campo gravado, remova-o com
+  `update -w 'Item present' --unset Item`.
 
 ## Dados aninhados
 

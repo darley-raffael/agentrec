@@ -174,15 +174,15 @@ func Rec(t Table) string {
 		b := r
 		if len(cols) > 0 {
 			var fs []rec.Field
-			for _, f := range r.Fields() {
-				for _, c := range cols {
+			for _, c := range cols { // in the order of the projection
+				stored := false
+				for _, f := range r.Fields() {
 					if f.Name == c {
 						fs = append(fs, f)
+						stored = true
 					}
 				}
-			}
-			for _, c := range cols { // computed fields (e.g. derived) have no stored line
-				if len(r.GetAll(c)) == 0 {
+				if !stored { // computed fields (e.g. derived) have no stored line
 					for _, v := range t.values(r, c) {
 						fs = append(fs, rec.Field{Name: c, Value: v})
 					}
@@ -388,27 +388,31 @@ func countLine(typ string, shown, total int, unit string) string {
 
 // grid renders an aligned text table (md false) or a Markdown table.
 func grid(title string, cols []string, rows [][]string, width int, md bool) string {
-	clean := func(v string) string {
+	if len(cols) == 0 {
+		return title + "\n"
+	}
+	clean := func(v string, cut bool) string {
 		if md {
+			v = strings.ReplaceAll(v, `\`, `\\`)
 			v = strings.ReplaceAll(v, "|", `\|`)
 			return strings.ReplaceAll(v, "\n", "<br>")
 		}
-		v = strings.ReplaceAll(v, "\n", "↵")
-		if r := []rune(v); width > 0 && len(r) > width {
+		v = strings.ReplaceAll(strings.ReplaceAll(v, "\n", "↵"), "\t", " ")
+		if r := []rune(v); cut && width > 0 && len(r) > width {
 			v = string(r[:width-1]) + "…"
 		}
 		return v
 	}
 	head := make([]string, len(cols))
 	for i, c := range cols {
-		head[i] = clean(c)
+		head[i] = clean(c, false) // column names are never cut
 	}
 	body := make([][]string, len(rows))
 	for i, row := range rows {
 		body[i] = make([]string, len(cols))
 		for j := range cols {
 			if j < len(row) {
-				body[i][j] = clean(row[j])
+				body[i][j] = clean(row[j], true)
 			}
 		}
 	}

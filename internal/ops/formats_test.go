@@ -3,6 +3,8 @@ package ops
 import (
 	"strings"
 	"testing"
+
+	"github.com/darley-raffael/agentrec/internal/query"
 )
 
 func TestHumanFormats(t *testing.T) { // derivados-e-formatos RN-6 to RN-9
@@ -41,6 +43,22 @@ func TestHumanFormats(t *testing.T) { // derivados-e-formatos RN-6 to RN-9
 	if err != nil || !strings.HasPrefix(agg, "N: 3 groups\n\nTags  count\n----  -----\na     1\n") {
 		t.Fatalf("aggregate table:\n%s %v", agg, err)
 	}
-	_, err = Query(d, Request{Type: "N", Format: "table", Width: -1}, env())
-	mustErr(t, err, "width must be 0 or more")
+	for _, wd := range []int{-1, 1, 2} {
+		_, err = Query(d, Request{Type: "N", Format: "recview", Width: wd}, env())
+		mustErr(t, err, "width must be 0 (no limit) or at least 3")
+	}
+	// empty result without projection; md escapes backslash before |; tabs; header never cut
+	if got := q(Request{Format: "table", Width: 40, Where: []query.Cond{w("Id", "eq", "nada")}}); got != "N: 0 records\n" {
+		t.Fatalf("empty table: %q", got)
+	}
+	d2 := doc(t, "%rec: M\n\nValor: a\\|b\nTab: x\ty\n")
+	if got, _ := Query(d2, Request{Format: "md"}, env()); !strings.Contains(got, `| a\\\|b | x	y |`) {
+		t.Fatalf("md backslash:\n%s", got)
+	}
+	if got, _ := Query(d2, Request{Format: "table", Width: 3}, env()); !strings.Contains(got, "Valor  Tab\n-----  ---\na\\…    x y\n") {
+		t.Fatalf("narrow table:\n%q", got)
+	}
+	if got, _ := Aggregate(d, Request{Type: "N", Format: "md"}, env()); got != "N: 1 group\n\n| count |\n|---|\n| 2 |\n" {
+		t.Fatalf("aggregate md: %q", got)
+	}
 }

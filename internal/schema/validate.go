@@ -170,7 +170,18 @@ func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool,
 		}
 		for name := range count {
 			if d, ok := s.Derived[name]; ok {
-				add(r, name, "%agentrec_derive", fmt.Sprintf("field %s is derived from %s and must not be stored", name, d.Source), false)
+				add(r, name, "%agentrec_derive", fmt.Sprintf("derived from %s and must not be stored; remove it with update --unset %s", d.Source, name), false)
+			}
+		}
+		for name, d := range s.Derived { // a declared type is checked on the computed values
+			t := s.Types[name]
+			if t == nil {
+				continue
+			}
+			for _, v := range s.derive(r, d) {
+				if msg, _ := t.Check(v); msg != "" {
+					add(r, d.Source, "%agentrec_derive", fmt.Sprintf("derived field %s: %s", name, msg), true)
+				}
 			}
 		}
 		for _, m := range s.Mandatory {

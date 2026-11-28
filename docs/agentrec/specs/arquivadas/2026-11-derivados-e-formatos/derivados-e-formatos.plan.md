@@ -19,6 +19,12 @@
   `render.Groups`; `Request.Width` com padrão 40 (o padrão é aplicado na CLI e no MCP, `-1` =
   não informado). Largura em runas.
 
+- D-6: Correções da revisão (2026-11-28): `--unset` de derivado gravado à mão é permitido (era
+  um beco sem saída); largura validada para todos os formatos, com mínimo 3; nomes de coluna não
+  são cortados; resultado vazio sem colunas; `\` escapado no md; TAB vira espaço; ciclo de
+  derivados determinístico e recusando todos os campos; avisos de origem desconhecida, de
+  derivado em `%mandatory` e de tipo do derivado; projeção no formato `rec` na ordem pedida.
+
 ## Ordem de construção
 
 1. `%agentrec_derive` no schema, `Values`, inferência, escrita e validação.

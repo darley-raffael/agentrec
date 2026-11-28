@@ -116,7 +116,7 @@ func fieldLine(s *schema.Schema, name string, f *schema.FieldInfo) string {
 			kind = "multiline text"
 		}
 	}
-	if s.IsList(name) {
+	if _, derived := s.Derived[name]; s.IsList(name) && !derived {
 		kind = strings.TrimSpace("list of " + kind)
 		if sep := s.Lists[name]; sep != "" {
 			kind += fmt.Sprintf(", on one line separated by %q", sep)

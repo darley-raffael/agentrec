@@ -171,20 +171,49 @@ func (s *Schema) checkDocs() {
 
 // checkDerivedCycles drops derived fields whose sources form a cycle.
 func (s *Schema) checkDerivedCycles() {
+	names := make([]string, 0, len(s.Derived))
 	for f := range s.Derived {
-		seen := map[string]bool{f: true}
-		for cur := s.Derived[f].Source; ; {
-			d, ok := s.Derived[cur]
-			if !ok {
+		names = append(names, f)
+	}
+	sort.Strings(names)
+	drop := map[string]bool{}
+	for _, f := range names {
+		path := []string{f}
+		for cur := s.Derived[f].Source; ; cur = s.Derived[cur].Source {
+			if _, ok := s.Derived[cur]; !ok {
 				break
 			}
-			if seen[cur] {
-				s.issue("%agentrec_derive", f, fmt.Sprintf("derived fields form a cycle through %s", cur), false)
-				delete(s.Derived, f)
+			if i := slices.Index(path, cur); i >= 0 { // every field of the cycle is rejected
+				for _, c := range path[i:] {
+					drop[c] = true
+				}
 				break
 			}
-			seen[cur] = true
-			cur = d.Source
+			path = append(path, cur)
+		}
+	}
+	for _, f := range names {
+		if drop[f] {
+			s.issue("%agentrec_derive", f, fmt.Sprintf("%s is part of a cycle of derived fields", f), false)
+			delete(s.Derived, f)
+		}
+	}
+}
+
+// checkDerived warns about derived fields whose source is unknown, and about
+// derived fields in %mandatory, which GNU recutils would report as missing.
+func (s *Schema) checkDerived() {
+	names := make([]string, 0, len(s.Derived))
+	for f := range s.Derived {
+		names = append(names, f)
+	}
+	sort.Strings(names)
+	for _, f := range names {
+		if src := s.Derived[f].Source; !s.Known(src) {
+			s.issue("%agentrec_derive", f, fmt.Sprintf("%s is derived from %s, which is not a field of %s", f, src, s.Name), true)
+		}
+		if slices.Contains(s.Mandatory, f) {
+			s.issue("%agentrec_derive", f, fmt.Sprintf("%s is derived (not stored) and in %%mandatory: GNU recutils will report it missing", f), true)
 		}
 	}
 }
@@ -328,6 +357,7 @@ func Compile(set *rec.RecordSet) *Schema {
 	s.checkDerivedCycles()
 	s.infer(set.Records)
 	s.checkDocs()
+	s.checkDerived()
 	return s
 }
 

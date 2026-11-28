@@ -48,5 +48,7 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
   [`specs/arquivadas/2026-11-ajustes-do-piloto`](specs/arquivadas/2026-11-ajustes-do-piloto/ajustes-do-piloto.spec.md).
 - `--expect`, `%agentrec_doc`, dica de `%sort` e referências que só avisam:
   [`specs/arquivadas/2026-11-escritas-e-esquema`](specs/arquivadas/2026-11-escritas-e-esquema/escritas-e-esquema.spec.md).
+- Campos derivados e formatos `table`/`md`:
+  [`specs/arquivadas/2026-11-derivados-e-formatos`](specs/arquivadas/2026-11-derivados-e-formatos/derivados-e-formatos.spec.md).
   Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
   serem fechadas.
