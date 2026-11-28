@@ -146,8 +146,8 @@ agentrec import dados.json -t Fato --schema-only        # só o esquema deduzido
 ```
 
 Lê CSV (com cabeçalho), JSON (array de objetos) ou JSONL (um objeto por linha; `-` lê a entrada
-padrão com `--from`). Deduz `int`, `real`, `bool`, `date` e `enum` (até 8 valores que se repetem,
-só com letras sem acento, números, `_` e `-`), `%mandatory` (campos presentes em todos os
+padrão com `--from`). Deduz `int`, `real`, `bool`, `date` e `enum` (até 8 valores com alguma repetição, só com letras
+sem acento, números, `_` e `-`), sempre nas formas que o GNU recutils aceita, `%mandatory` (campos presentes em todos os
 registros), listas (arrays do JSON, com `%agentrec_list`) e objetos (`Pai_filho`, com
 `%agentrec_nested`). Nomes de coluna viram nomes válidos (`Título` → `Titulo`, `1ª visita` →
 `F_1_visita`). O resultado é conferido pelo `validate`; revise o esquema antes de usar. `-o` nunca

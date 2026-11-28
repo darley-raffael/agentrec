@@ -34,6 +34,7 @@ type Options struct {
 // field is one field of an input record after flattening.
 type field struct {
 	name   string
+	orig   string // path in the source (a.b for nested objects), for messages
 	values []string
 	list   bool // came from an array
 }
@@ -85,6 +86,10 @@ func Run(r io.Reader, o Options) (string, error) {
 
 func readCSV(data []byte) ([]record, error) {
 	cr := csv.NewReader(bytes.NewReader(data))
+	first, _, _ := bytes.Cut(data, []byte("\n"))
+	if !bytes.Contains(first, []byte(",")) && bytes.Contains(first, []byte(";")) {
+		cr.Comma = ';' // common in spreadsheets exported in pt-BR
+	}
 	cr.FieldsPerRecord = 0 // every row must have as many cells as the header
 	rows, err := cr.ReadAll()
 	if err != nil {
@@ -98,12 +103,19 @@ func readCSV(data []byte) ([]record, error) {
 		return nil, nil
 	}
 	head := rows[0]
+	seen := map[string]bool{}
+	for _, h := range head {
+		if seen[h] {
+			return nil, fmt.Errorf("CSV header has the column %q twice; rename one", h)
+		}
+		seen[h] = true
+	}
 	var out []record
 	for _, row := range rows[1:] {
 		var r record
 		for i, v := range row {
-			if v != "" {
-				r = append(r, field{name: head[i], values: []string{v}})
+			if strings.TrimSpace(v) != "" {
+				r = append(r, field{name: head[i], orig: head[i], values: []string{v}})
 			}
 		}
 		out = append(out, r)
@@ -121,17 +133,24 @@ func readJSON(data []byte, nested map[string]bool) ([]record, error) {
 	if err != nil || tok != json.Delim('[') {
 		return nil, fmt.Errorf("JSON input must be an array of objects")
 	}
+	line := func() int { return 1 + bytes.Count(data[:dec.InputOffset()], []byte("\n")) }
 	var out []record
 	for i := 1; dec.More(); i++ {
 		v, err := decodeOrdered(dec)
 		if err != nil {
-			return nil, fmt.Errorf("JSON record %d: %v", i, err)
+			return nil, fmt.Errorf("JSON line %d (record %d): %v", line(), i, err)
 		}
-		r, err := toRecord(v, nested, fmt.Sprintf("record %d", i))
+		r, err := toRecord(v, nested, fmt.Sprintf("JSON line %d (record %d)", line(), i)) // line where the record ends
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	if _, err := dec.Token(); err != nil { // the closing ']'
+		return nil, fmt.Errorf("JSON line %d: %v", line(), err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("JSON line %d: unexpected content after the array", line())
 	}
 	return out, nil
 }
@@ -235,27 +254,27 @@ func toRecord(v any, nested map[string]bool, where string) (record, error) {
 		return nil, fmt.Errorf("%s: expected a JSON object", where)
 	}
 	var r record
-	var walk func(prefix string, o *object) error
-	walk = func(prefix string, o *object) error {
+	var walk func(prefix, path string, o *object) error
+	walk = func(prefix, path string, o *object) error {
 		for _, k := range o.keys {
-			name := k
+			name, orig := k, k
 			if prefix != "" {
-				name = prefix + "_" + k
+				name, orig = prefix+"_"+k, path+"."+k
 			}
 			switch x := o.vals[k].(type) {
 			case *object:
 				nested[name] = true
-				if err := walk(name, x); err != nil {
+				if err := walk(name, orig, x); err != nil {
 					return err
 				}
 			case []any:
-				f := field{name: name, list: true}
+				f := field{name: name, orig: orig, list: true}
 				for _, it := range x {
 					s, ok := scalar(it)
 					if !ok {
 						return fmt.Errorf("%s, field %s: lists can only hold text, numbers or booleans (recfiles have no nested lists or lists of objects)", where, name)
 					}
-					if s != "" {
+					if strings.TrimSpace(s) != "" {
 						f.values = append(f.values, s)
 					}
 				}
@@ -264,14 +283,14 @@ func toRecord(v any, nested map[string]bool, where string) (record, error) {
 				}
 			default:
 				s, _ := scalar(x)
-				if s != "" {
-					r = append(r, field{name: name, values: []string{s}})
+				if strings.TrimSpace(s) != "" {
+					r = append(r, field{name: name, orig: orig, values: []string{s}})
 				}
 			}
 		}
 		return nil
 	}
-	return r, walk("", o)
+	return r, walk("", "", o)
 }
 
 // ---------- names ----------
@@ -304,7 +323,13 @@ func FieldName(s string) string {
 
 // ---------- schema and output ----------
 
-var enumValue = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+// Patterns accepted by GNU recutils (stricter than agentrec's own parsing),
+// so that the generated file passes recfix.
+var (
+	enumValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	gnuInt    = regexp.MustCompile(`^-?([0-9]+|0x[0-9a-fA-F]+)$`)
+	gnuReal   = regexp.MustCompile(`^-?[0-9]*\.?[0-9]+$`)
+)
 
 func kindOf(vals []string) string {
 	if len(vals) == 0 {
@@ -319,11 +344,11 @@ func kindOf(vals []string) string {
 		return true
 	}
 	switch {
-	case all(func(v string) bool { _, ok := schema.ParseInt(v); return ok }):
+	case all(func(v string) bool { _, ok := schema.ParseInt(v); return ok && gnuInt.MatchString(v) }):
 		return "int"
 	case all(func(v string) bool {
 		f, ok := schema.ParseReal(v)
-		return ok && !math.IsNaN(f) && !math.IsInf(f, 0)
+		return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && gnuReal.MatchString(v)
 	}):
 		return "real"
 	case all(func(v string) bool { return v == "true" || v == "false" }):
@@ -353,12 +378,17 @@ func build(recs []record, nested map[string]bool, o Options) (string, error) {
 	origin := map[string]string{}
 	var order []string
 	for i := range recs {
+		inRecord := map[string]bool{}
 		for j := range recs[i] {
-			orig := recs[i][j].name
-			name := FieldName(orig)
+			orig := recs[i][j].orig
+			name := FieldName(recs[i][j].name)
 			if prev, ok := origin[name]; ok && prev != orig {
-				return "", fmt.Errorf("columns %q and %q both become the field %s; rename one in the source", prev, orig, name)
+				return "", fmt.Errorf("%q and %q both become the field %s; rename one in the source", prev, orig, name)
 			}
+			if inRecord[name] {
+				return "", fmt.Errorf("record %d has %q twice", i+1, orig)
+			}
+			inRecord[name] = true
 			if _, ok := origin[name]; !ok {
 				origin[name] = orig
 				order = append(order, name)
@@ -395,10 +425,21 @@ func build(recs []record, nested map[string]bool, o Options) (string, error) {
 			if len(kv) != 1 {
 				return "", fmt.Errorf("record %d: the key %s must have exactly one value", i+1, key)
 			}
-			if prev, dup := seen[kv[0]]; dup {
+			if err := rec.CheckValue(kv[0]); err != nil {
+				return "", fmt.Errorf("record %d, key %s: %v", i+1, key, err)
+			}
+			norm := kv[0]
+			if k := kindOf(values[key]); k == "int" || k == "real" { // 01 and 1 are the same key
+				if f, ok := schema.ParseReal(norm); ok {
+					norm = fmt.Sprint(f)
+				} else if n, ok := schema.ParseInt(norm); ok {
+					norm = fmt.Sprint(n)
+				}
+			}
+			if prev, dup := seen[norm]; dup {
 				return "", fmt.Errorf("records %d and %d have the same key %s = %q", prev, i+1, key, kv[0])
 			}
-			seen[kv[0]] = i + 1
+			seen[norm] = i + 1
 		}
 	}
 

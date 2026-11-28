@@ -126,3 +126,35 @@ func TestUpgradeRefusals(t *testing.T) { // CA-7 and RN-9
 		t.Fatalf("invalid version: %v", err)
 	}
 }
+
+func TestUpgradeReviewFixes(t *testing.T) {
+	fakeReleases(t, "v0.3.0", []byte("new"), false)
+	exe := fakeExe(t)
+	var out bytes.Buffer
+	// --check with --version reports about that version
+	if err := Run(Options{Current: "0.3.0", Version: "0.1.0", Check: true, Out: &out}); err != nil || !strings.Contains(out.String(), "older than 0.3.0 (a downgrade)") {
+		t.Fatalf("check version: %q %v", out.String(), err)
+	}
+	// the Windows path: the running executable is moved aside, and the .old is removed next time
+	moveAside = true
+	defer func() { moveAside = false }()
+	out.Reset()
+	if err := Run(Options{Current: "0.2.0", Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "new" {
+		t.Fatalf("not replaced: %q", b)
+	}
+	if b, _ := os.ReadFile(exe + ".old"); string(b) != "old" {
+		t.Fatalf(".old: %q", b)
+	}
+	_ = Run(Options{Current: "0.3.0", Out: &out})
+	if _, err := os.Stat(exe + ".old"); err == nil {
+		t.Fatal(".old must be removed by the next run")
+	}
+	// an empty binary in the archive is refused
+	fakeReleases(t, "v0.4.0", []byte{}, false)
+	if err := Run(Options{Current: "0.3.0", Out: &out}); err == nil || !strings.Contains(err.Error(), "empty agentrec binary") {
+		t.Fatalf("empty binary: %v", err)
+	}
+}

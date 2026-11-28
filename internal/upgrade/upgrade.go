@@ -31,6 +31,9 @@ var (
 	Client      = &http.Client{Timeout: 5 * time.Minute}
 	GOOS        = runtime.GOOS
 	GOARCH      = runtime.GOARCH
+	// moveAside: the running executable must be renamed before it is replaced
+	// (Windows does not allow overwriting a running .exe)
+	moveAside = runtime.GOOS == "windows"
 )
 
 // Options configure an upgrade.
@@ -65,6 +68,19 @@ func Run(o Options) error {
 	}
 	cv, devBuild := parse(o.Current)
 	devBuild = !devBuild
+	if o.Check && o.Version != "" { // a specific version: only report what would happen
+		switch c := compare(tv, cv); {
+		case devBuild:
+			fmt.Fprintf(o.Out, "agentrec %s would replace this development build (%s); run 'agentrec upgrade --version %s --force'\n", target, o.Current, target)
+		case c > 0:
+			fmt.Fprintf(o.Out, "agentrec %s is newer than %s; run 'agentrec upgrade --version %s'\n", target, o.Current, target)
+		case c < 0:
+			fmt.Fprintf(o.Out, "agentrec %s is older than %s (a downgrade); run 'agentrec upgrade --version %s'\n", target, o.Current, target)
+		default:
+			fmt.Fprintf(o.Out, "agentrec %s is the version in use\n", target)
+		}
+		return nil
+	}
 	switch {
 	case o.Check && devBuild:
 		fmt.Fprintf(o.Out, "agentrec %s is the latest release (this is a development build, %s)\n", target, o.Current)
@@ -160,13 +176,13 @@ func download(version string) ([]byte, error) {
 			return nil, err
 		}
 		for _, f := range zr.File {
-			if filepath.Base(f.Name) == name {
+			if filepath.Base(f.Name) == name && !f.FileInfo().IsDir() {
 				rc, err := f.Open()
 				if err != nil {
 					return nil, err
 				}
 				defer rc.Close()
-				return io.ReadAll(rc)
+				return nonEmpty(io.ReadAll(rc))
 			}
 		}
 		return nil, fmt.Errorf("%s has no %s", archive, name)
@@ -185,9 +201,16 @@ func download(version string) ([]byte, error) {
 			return nil, err
 		}
 		if filepath.Base(h.Name) == name && h.Typeflag == tar.TypeReg {
-			return io.ReadAll(tr)
+			return nonEmpty(io.ReadAll(tr))
 		}
 	}
+}
+
+func nonEmpty(b []byte, err error) ([]byte, error) {
+	if err == nil && len(b) == 0 {
+		return nil, fmt.Errorf("the release archive has an empty agentrec binary; nothing was changed")
+	}
+	return b, err
 }
 
 // replace writes the new binary next to the old one and renames it over it;
@@ -195,23 +218,25 @@ func download(version string) ([]byte, error) {
 func replace(exe string, bin []byte) error {
 	tmp := exe + ".new"
 	if err := os.WriteFile(tmp, bin, 0o755); err != nil {
+		os.Remove(tmp)
 		if errors.Is(err, fs.ErrPermission) {
 			return fmt.Errorf("no permission to write in %s; run the install script again or use an account that can write there", filepath.Dir(exe))
 		}
 		return err
 	}
-	if runtime.GOOS == "windows" {
+	hint := "close programs using it (e.g. MCP clients running 'agentrec mcp') and try again, or run the install script"
+	if moveAside {
 		if err := os.Rename(exe, exe+".old"); err != nil {
 			os.Remove(tmp)
-			return fmt.Errorf("cannot move the running %s aside: %v", exe, err)
+			return fmt.Errorf("cannot move the running %s aside (%v); %s", exe, err, hint)
 		}
 	}
 	if err := os.Rename(tmp, exe); err != nil {
-		if runtime.GOOS == "windows" {
+		if moveAside {
 			_ = os.Rename(exe+".old", exe)
 		}
 		os.Remove(tmp)
-		return fmt.Errorf("cannot replace %s: %v", exe, err)
+		return fmt.Errorf("cannot replace %s (%v); %s", exe, err, hint)
 	}
 	return nil
 }

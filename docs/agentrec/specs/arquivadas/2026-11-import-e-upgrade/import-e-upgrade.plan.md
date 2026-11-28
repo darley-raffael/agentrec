@@ -20,6 +20,15 @@
   (`MAJOR.MINOR.PATCH`).
 - D-6: O `upgrade` não fica disponível no MCP (o agente não deve trocar o binário do servidor).
 
+- D-7: Correções da revisão (2026-11-28): tipos deduzidos só nas formas que o `recfix` aceita
+  (o `validate` do agentrec é mais permissivo, e o resultado chegava a ser recusado pelo GNU);
+  colisão de nomes comparando o caminho de origem (`a.b` contra `a_b`) e campo repetido no mesmo
+  registro; cabeçalho repetido; chave numérica comparada pelo valor e conferida com
+  `CheckValue`; fim do JSON exigido; linha nos erros de JSON; `;` como separador; valor só de
+  espaços é vazio. No `upgrade`: `--check --version`; entradas de diretório ignoradas e binário
+  vazio recusado; caminho do Windows numa variável para testes; `.new` apagado também quando a
+  escrita falha; mensagens sugerem fechar clientes MCP.
+
 ## Ordem de construção
 
 1. `importer` (CSV, JSON, JSONL, nomes, tipos, saída validada) e comando `import`.
