@@ -1,0 +1,11 @@
+Servico[10]{Id|Nome|Ambiente|Host|Porta|Habilitado|Opcoes_timeout_ms|Opcoes_retries|Opcoes_pool|Tags}
+s1|worker-1|prod|worker-1.interno.local|8080|true|500|5||
+s2|worker-2|prod|worker-2.interno.local|5432|true|5000|0|5|segurança;dados
+s3|api-3|hml|api-3.interno.local|9000|true|1000|2||preferência
+s4|gateway-4|prod|gateway-4.interno.local|5432|true|500|3||dados;segurança
+s5|scheduler-5|hml|scheduler-5.interno.local|8080|true|3000|4|10|preferência
+s6|gateway-6|hml|gateway-6.interno.local|8080|false|500|2||
+s7|api-7|prod|api-7.interno.local|9000|true|5000|0||decisão;produto
+s8|scheduler-8|hml|scheduler-8.interno.local|9000|true|1000|5|10|infra
+s9|gateway-9|dev|gateway-9.interno.local|5432|true|500|4||segurança
+s10|api-10|prod|api-10.interno.local|5432|true|5000|2||

@@ -1,0 +1,12 @@
+Id,Texto,Fonte,Confianca,Criado,Tags
+f1,A fila de eventos não suporta respostas curtas em pt-br para reduzir custo de infraestrutura.,usuario,media,2026-01-24,infra;preferência;decisão
+f2,O usuário depende de valores monetários com duas casas decimais conforme combinado na reunião de planejamento.,agente,media,2026-02-25,infra
+f3,A fila de eventos foi configurado com Go 1.23.,agente,alta,2026-07-13,preferência;infra
+f4,O portal do corretor prefere retries com backoff exponencial.,usuario,alta,2026-10-31,
+f5,O portal do corretor depende de logs estruturados em JSON conforme combinado na reunião de planejamento.,ferramenta,media,2026-05-20,
+f6,"O agente de suporte evita nomes de branch com prefixo feat/ conforme combinado na reunião de planejamento.
+O cálculo de prêmio não suporta testes de integração no CI conforme combinado na reunião de planejamento.",ferramenta,baixa,2026-02-14,
+f7,O cálculo de prêmio migrou para cache em Redis conforme combinado na reunião de planejamento.,ferramenta,media,2026-11-07,segurança
+f8,O serviço de pagamentos evita retries com backoff exponencial conforme combinado na reunião de planejamento.,agente,baixa,2026-03-01,preferência
+f9,O agente de suporte foi configurado com valores monetários com duas casas decimais.,usuario,alta,2026-08-01,dados;segurança;produto
+f10,O time de dados deixou de usar logs estruturados em JSON.,usuario,alta,2026-11-07,

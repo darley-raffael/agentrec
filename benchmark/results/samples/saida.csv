@@ -1,0 +1,11 @@
+Id,Documento,Campo,Valor,Pagina,Confianca
+e1,apolice-0059.pdf,valor_premio,"R$ 113,07",9,0.79
+e2,apolice-0056.pdf,data_inicio,2026-09-25,3,0.98
+e3,apolice-0051.pdf,data_fim,2026-02-12,2,0.63
+e4,apolice-0005.pdf,cobertura,Incêndio,10,0.62
+e5,apolice-0042.pdf,data_fim,2026-01-02,8,0.68
+e6,apolice-0058.pdf,cobertura,Roubo e furto,7,0.75
+e7,apolice-0055.pdf,valor_premio,"R$ 5.984,38",4,0.94
+e8,apolice-0018.pdf,nome_segurado,Maria Souza,7,0.85
+e9,apolice-0050.pdf,cobertura,Incêndio,1,0.83
+e10,apolice-0042.pdf,data_fim,2026-01-16,11,0.92

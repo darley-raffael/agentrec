@@ -1,0 +1,16 @@
+Id,Titulo,Status,Responsavel,Prioridade,Descricao,Prazo,Depende
+t1,Testar fila de reprocessamento,bloqueada,bruno,baixa,"O agente de suporte migrou para logs estruturados em JSON por exigência do time de segurança.
+O banco principal não suporta Go 1.23 por exigência do time de segurança.",,
+t2,Corrigir integração com corretoras,pendente,ana,alta,"O time de dados precisa de nomes de branch com prefixo feat/ conforme combinado na reunião de planejamento.
+O agente de suporte depende de datas no formato ISO 8601 desde a migração de março.",2026-04-13,
+t3,Revisar relatório de sinistros,bloqueada,diego,alta,,2026-11-13,t1;t2
+t4,Documentar relatório de sinistros,em_andamento,carla,alta,"O cálculo de prêmio migrou para nomes de branch com prefixo feat/.
+A API de clientes foi configurado com respostas curtas em pt-br por exigência do time de segurança.",,t2;t3
+t5,Revisar exportação para CSV,pendente,agente,baixa,,,t1;t3
+t6,Corrigir endpoint de login,em_andamento,diego,media,,,t5
+t7,Revisar endpoint de login,bloqueada,diego,media,,2026-09-14,
+t8,Corrigir fila de reprocessamento,bloqueada,bruno,baixa,"O agente de suporte não suporta deploy às sextas.
+O time de dados não suporta logs estruturados em JSON.",2026-04-29,
+t9,Revisar cálculo de franquia,bloqueada,bruno,media,,,t6
+t10,Revisar relatório de sinistros,concluida,elisa,media,"O usuário deixou de usar PostgreSQL 16 para reduzir custo de infraestrutura.
+O time de dados evita retries com backoff exponencial conforme combinado na reunião de planejamento.",2026-03-28,t6;t8
