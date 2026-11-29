@@ -296,3 +296,19 @@ func TestFromRecfileReviewFixes(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestFromRecfileKeepsComments(t *testing.T) {
+	in := "# uso: agentrec query x\n\n%rec: A\n# do esquema\n%key: Id\n\nId: 1\n\n# do tipo B\n%rec: B\n\nX: 1\n"
+	out, _, err := Run(strings.NewReader(in), Options{Type: "A", Source: "a.rec", Now: now})
+	if err != nil || !strings.HasPrefix(out, "%agentrec 1\n# uso: agentrec query x\n# do esquema\n# Imported from") || strings.Contains(out, "do tipo B") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, _, _ = Run(strings.NewReader(in), Options{Type: "B", Source: "a.rec", Now: now})
+	if !strings.HasPrefix(out, "%agentrec 1\n# do tipo B\n# Imported from") {
+		t.Fatalf("%s", out)
+	}
+	out, _, _ = Run(strings.NewReader("# solto\n\nX: 1\n"), Options{Source: "a.rec", Now: now})
+	if !strings.HasPrefix(out, "%agentrec 1\n# solto\n") {
+		t.Fatalf("%s", out)
+	}
+}

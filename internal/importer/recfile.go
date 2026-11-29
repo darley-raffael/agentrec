@@ -44,15 +44,45 @@ func fromRec(data []byte, o Options) (string, []string, error) {
 	case set == nil:
 		set = sets[0]
 	}
-	c := &recConverter{set: set, sc: legacy.Compile(set), o: o}
+	c := &recConverter{set: set, sc: legacy.Compile(set), o: o, comments: headerComments(d, set)}
 	return c.run()
 }
 
+// headerComments are the comments of the file that belong to the type: the
+// comment blocks before its descriptor (after the previous type) and the
+// comments inside the descriptor. They go to the header of the .arec.
+func headerComments(d *legacyrec.Document, set *legacyrec.RecordSet) []string {
+	var out []string
+	for _, b := range d.Blocks {
+		switch {
+		case b == set.Descriptor:
+			for _, e := range b.Entries {
+				if e.IsComment {
+					out = append(out, e.Comment)
+				}
+			}
+			return out
+		case b.Kind == legacyrec.KindComment:
+			for _, e := range b.Entries {
+				out = append(out, e.Comment)
+			}
+		case b.Kind == legacyrec.KindDescriptor || b.Kind == legacyrec.KindRecord:
+			if set.Descriptor != nil {
+				out = nil // comments of an earlier type
+			} else {
+				return out // untyped records: comments before the first record
+			}
+		}
+	}
+	return out
+}
+
 type recConverter struct {
-	set  *legacyrec.RecordSet
-	sc   *legacy.Schema
-	o    Options
-	warn []string
+	set      *legacyrec.RecordSet
+	sc       *legacy.Schema
+	o        Options
+	comments []string
+	warn     []string
 }
 
 func (c *recConverter) warnf(format string, a ...any) {
@@ -253,6 +283,9 @@ func (c *recConverter) run() (string, []string, error) {
 	src := c.o.Source
 	if src == "" || src == "-" {
 		src = "standard input"
+	}
+	for _, l := range c.comments {
+		sb.WriteString(l + "\n")
 	}
 	fmt.Fprintf(&sb, "# Imported from %s by agentrec import on %s.\n", filepath.Base(src), c.o.Now.Format("2006-01-02"))
 	if c.set.Name != "" {
