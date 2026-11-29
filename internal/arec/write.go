@@ -8,6 +8,9 @@ import (
 // Bytes serializes the document.
 func (d *Document) Bytes() []byte {
 	var sb strings.Builder
+	if d.BOM {
+		sb.WriteString("\ufeff")
+	}
 	for _, b := range d.Blocks {
 		out := b.Raw
 		if b.Dirty {
@@ -16,7 +19,7 @@ func (d *Document) Bytes() []byte {
 		if out == "" {
 			continue
 		}
-		if s := sb.String(); s != "" && !strings.HasSuffix(s, "\n") {
+		if s := sb.String(); s != "" && s != "\ufeff" && !strings.HasSuffix(s, "\n") {
 			sb.WriteString(d.LE)
 		}
 		sb.WriteString(out)
@@ -299,7 +302,7 @@ func (b *Block) SetMeta(name, at, by string) {
 
 // Clone returns a deep copy of the document.
 func (d *Document) Clone() *Document {
-	c := &Document{Version: d.Version, LE: d.LE, Blocks: make([]*Block, len(d.Blocks)), Issues: d.Issues}
+	c := &Document{BOM: d.BOM, Version: d.Version, LE: d.LE, Blocks: make([]*Block, len(d.Blocks)), Issues: d.Issues}
 	for i, b := range d.Blocks {
 		nb := *b
 		nb.Entries = append([]Entry(nil), b.Entries...)

@@ -108,8 +108,9 @@ Para pessoas, `--format table` (colunas alinhadas; células cortadas em `--width
 padrão 40, mínimo 3, `0` desliga; caracteres largos como emoji podem desalinhar) e `--format md` (tabela Markdown, para colar em notas) valem no `query` e
 no `aggregate`.
 
-`--format rec` (os registros na forma do `.arec`, com a proveniência) e `--format json` também
-estão disponíveis e diferenciam campo vazio de campo ausente.
+`--format rec` (os registros na forma do `.arec`) e `--format json` também estão disponíveis e
+diferenciam campo vazio de campo ausente. Como nas outras saídas, a proveniência só aparece
+quando projetada (`-f Id,@created`).
 
 ## CLI
 
@@ -169,6 +170,10 @@ agentrec import dados.json -t Fato --schema-only        # só o esquema deduzido
 - Um `%agentrec_ref` para `x.rec` vira `record: x.arec`, com o aviso de que esse arquivo também
   precisa ser importado. Uma referência ao próprio tipo vira `record:` com o nome do `-o`.
 - Um recfile com vários tipos exige `--type`; cada tipo vira um arquivo.
+- A proveniência em formato antigo é convertida para RFC 3339 (sem fuso, assume UTC e avisa);
+  atores com espaço ganham `_`. Comentários dentro de um registro vão para o início dele.
+- Uma expiração só com data (`2026-12-31`), que já era inválida na 0.3, continua inválida: o
+  import avisa e o `validate` aponta o registro.
 - Para conferir a migração, compare a saída do `query --format json` antes e depois; o
   `validate` do arquivo novo também lista o que já estava inválido no antigo.
 

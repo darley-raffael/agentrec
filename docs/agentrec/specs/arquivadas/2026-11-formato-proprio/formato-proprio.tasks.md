@@ -5,8 +5,8 @@
 
 ## Onde parei
 
-- Última tarefa concluída: 17.
-- Próxima ação: tarefa 18 (revisão, rastreabilidade, arquivamento).
+- Última tarefa concluída: 18 (spec arquivada).
+- Próxima ação: release 0.4.0, depois da decisão do usuário sobre o CA-17.
 - Em aberto: CA-17 não atendido à risca (ver tarefa 15), decisão do usuário.
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
@@ -152,6 +152,17 @@
   - Resultado: `formato.md` e `recursos-de-agente.md` reescritos; `operacoes.md` com a seção
     "Importar" (migração de `.rec`); README com exemplo e "Vindo da 0.3"; CHANGELOG 0.4.0. Os
     exemplos do README e do `formato.md` passam no `validate`.
-- [ ] 18. Revisão contra a spec por subagente sem contexto, correções, tabela de rastreabilidade
+- [x] 18. Revisão contra a spec por subagente sem contexto, correções, tabela de rastreabilidade
   na spec e arquivamento em `specs/arquivadas/2026-11-formato-proprio/`.
   - Verificação: cada RN e cada CA tem teste ou justificativa na tabela.
+  - Resultado: a revisão achou 7 bugs, 10 problemas menores e 3 de documentação; os principais:
+    - um registro com erro de sintaxe era reescrito perdendo as linhas puladas (agora a escrita é
+      recusada);
+    - listas de uma linha e itens vazios não eram normalizados na escrita;
+    - o nome do cliente MCP com espaço impedia escritas;
+    - `..` passava em campo com `broken: warn`;
+    - o import quebrava com `%doc` de várias linhas e com proveniência fora de RFC 3339.
+    Todos corrigidos com teste, exceto: comentários dentro de um registro vão para o início dele
+    no import (documentado) e a expiração só com data, que já era inválida na 0.3 (o import
+    avisa). As decisões estão em D-14 do plano; a RN-34 foi revisada (ordem alfabética para
+    campos não declarados).

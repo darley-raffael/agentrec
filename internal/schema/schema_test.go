@@ -289,7 +289,7 @@ func TestFileRefs(t *testing.T) { // RN-24, RN-25, CA-9
 	got := messages(ValidateWith(d, dir+"/a.arec", ext).Issues)
 	want := []string{
 		`warning: line 20: a 3: field origem: "nada" does not exist in canais.arec, and file estudos/nada.md does not exist`,
-		`warning: line 23: a 4: field origem: "../segredo" does not exist in canais.arec, and "../segredo" leaves the folder of the pattern (..)`,
+		`line 23: a 4: field origem: "../segredo" does not exist in canais.arec, and "../segredo" leaves the folder of the pattern (..)`, // refused even with warn
 		`line 24: a 4: field nota: "../x" leaves the folder of the pattern (..)`,
 	}
 	if strings.Count(got, "\n")+1 != len(want) {
@@ -298,6 +298,21 @@ func TestFileRefs(t *testing.T) { // RN-24, RN-25, CA-9
 	for _, w := range want {
 		if !strings.Contains(got, w) {
 			t.Fatalf("missing %q in:\n%s", w, got)
+		}
+	}
+}
+
+func TestBrokenHeaderStillValidates(t *testing.T) { // RN-6, CA-4
+	d := parse(t, "%agentrec 1\n%key Id\n\n%field Id line\n%field N int\n  cor: azul\n%field X nope\n\nId: 1\nN: dois\n\tsolto\n")
+	got := messages(Validate(d, "").Issues)
+	for _, want := range []string{
+		`line 6: field N: unknown property "cor"`,
+		`line 7: field X: unknown type "nope"`,
+		`line 10: record 1: field N: "dois" is not an integer`,
+		"line 11: tab in indentation",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
 		}
 	}
 }

@@ -83,7 +83,9 @@ origem: ricks
   espaços.
 - O agentrec lê o arquivo sem depender do esquema. Erros de sintaxe (linha indentada solta,
   campo repetido, linha `@` fora do lugar) não impedem a leitura: o `validate` aponta cada um com
-  a linha.
+  a linha. Um registro com erro de sintaxe não é reescrito: uma escrita que o alteraria é
+  recusada até ele ser corrigido à mão, para não perder as linhas que não foram lidas.
+- Um BOM UTF-8 no início do arquivo é aceito e mantido.
 - Nomes de campo seguem `[a-zA-Z][a-zA-Z0-9_]*` (sem acento nem hífen). Os valores aceitam
   qualquer UTF-8.
 
@@ -175,7 +177,8 @@ testes:
 - Na entrada, `-s testes=C1,C2` (e o mesmo valor como texto no MCP) é dividido pela vírgula, e
   itens vazios são descartados. Para um item com vírgula, use `--json` ou um array no MCP.
 - Um campo de lista escrito à mão numa linha só (`testes: C1`) é lido como um item e regravado
-  em bloco na próxima escrita do registro. Um campo que não é lista escrito em bloco é erro.
+  em bloco na próxima escrita do registro; itens vazios (`  -`) são aviso no `validate` e somem
+  na próxima escrita. Um campo que não é lista escrito em bloco é erro.
 - Filtros, `enum`, `append`, `aggregate`, `--nearest --per` e `expand` tratam os itens um a um.
 
 ## Referências
@@ -215,7 +218,7 @@ de repetir `video: C007` em todo registro, declare um campo derivado:
 
 - O valor é o primeiro grupo de captura da regex (RE2) aplicada à origem, ou o trecho casado sem
   grupo. Sem casamento, o campo fica ausente no registro. O tipo declarado vale para o valor
-  calculado (um valor fora dele é aviso).
+  calculado (um valor fora dele é erro no `validate`).
 - Vale em `-w`, `-f`, `--sort`, `aggregate --group-by` e `--nearest`/`--per`, e aparece no
   `describe`. Só sai no resultado quando é projetado (`-f chave,video`).
 - Nunca é gravado: escrever nele é recusado, e um registro que o tenha gravado é erro no

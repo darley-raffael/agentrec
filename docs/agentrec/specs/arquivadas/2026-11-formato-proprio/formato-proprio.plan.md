@@ -1,6 +1,6 @@
 # Plano: Formato próprio (.arec)
 
-> Status: **aprovado** em 2026-11-29. Spec:
+> Status: **concluído** em 2026-11-29. Spec:
 > [formato-proprio.spec.md](formato-proprio.spec.md).
 
 ## Abordagem
@@ -216,6 +216,22 @@ para `@updated`. `Kind("@created")` é `datetime`. Com isso, filtros, ordenaçã
 
 - D-12: O benchmark (CA-17) ganha o formato `arec` em `formats.py` e roda só a fase 0 (tokens e
   diff). O resultado vai para `benchmark/results/phase0-arec.md`.
+
+- D-14: Correções da revisão contra a spec (tarefa 18).
+  - Um registro com erro de sintaxe (linhas que o parser pulou) não é reescrito: a escrita é
+    recusada com a linha, para não perder o que não foi lido (`Block.Broken`).
+  - Listas declaradas são normalizadas quando o registro é escrito: forma de uma linha vira
+    bloco e itens vazios somem (RN-21).
+  - Um valor que não pode ser caminho num destino `file:` é erro mesmo com `broken: warn`; um
+    destino `record:` não conferido torna o valor "not checked", nunca erro (RN-24, RN-25).
+  - Derivado fora do tipo é erro (RN-18); `--format rec` só mostra a proveniência projetada
+    (RN-32); o nome do cliente MCP vira ator sem espaços (RN-33); BOM UTF-8 é aceito e mantido.
+  - Import: `%doc` de várias linhas vira uma linha, `%sort` de proveniência vira `@created`,
+    datas de proveniência em formatos antigos são convertidas (sem fuso, UTC com aviso), `%auto`
+    sem tipo vira `int` quando os valores são inteiros, e os avisos do arquivo gerado são
+    repassados.
+  - Revisada em 2026-11-29: RN-34 dizia "na ordem de chegada" para campos não declarados; a
+    entrada é um mapa, então a ordem é alfabética.
 
 - D-13: O `import` de CSV e JSON continua deduzindo o esquema, agora gravando `%field`. A dedução
   passa a usar os tipos novos (`decimal` no lugar de `real`; listas sempre `list`). As formas

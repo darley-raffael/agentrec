@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/darley-raffael/agentrec/internal/arec"
 	legacyrec "github.com/darley-raffael/agentrec/internal/legacy/rec"
@@ -204,6 +205,14 @@ func (c *recConverter) field(name string) *recField {
 	if f.list && f.kind == "text" {
 		f.kind = "line"
 	}
+	if f.auto && !slices.Contains([]string{"int", "uuid", "date", "datetime"}, f.kind) {
+		if f.kind == "line" && allOK(vals, func(v string) bool { _, ok := schema.ParseInt(v); return ok }) {
+			f.kind = "int"
+		} else {
+			f.auto = false
+			c.warnf("%s: %%auto only applies to int, uuid, date and datetime; it was dropped", name)
+		}
+	}
 	switch name {
 	case sc.Agent.Expires:
 		f.role = schema.RoleExpires
@@ -249,14 +258,28 @@ func (c *recConverter) run() (string, []string, error) {
 	if c.set.Name != "" {
 		fmt.Fprintf(&sb, "%%type %s\n", c.set.Name)
 		if sc.Doc != "" {
-			fmt.Fprintf(&sb, "  doc: %s\n", sc.Doc)
+			fmt.Fprintf(&sb, "  doc: %s\n", oneLine(sc.Doc))
 		}
 	}
 	if sc.Key != "" {
 		fmt.Fprintf(&sb, "%%key %s\n", sc.Key)
 	}
 	if len(sc.Sort) > 0 {
-		fmt.Fprintf(&sb, "%%sort %s\n", strings.Join(sc.Sort, " "))
+		var keys []string
+		for _, k := range sc.Sort {
+			switch k {
+			case sc.Agent.CreatedAt:
+				k = "@created"
+			case sc.Agent.CreatedBy:
+				k = "@created_by"
+			case sc.Agent.UpdatedAt:
+				k = "@updated"
+			case sc.Agent.UpdatedBy:
+				k = "@updated_by"
+			}
+			keys = append(keys, k)
+		}
+		fmt.Fprintf(&sb, "%%sort %s\n", strings.Join(keys, " "))
 	}
 	sb.WriteString("\n")
 	order := c.order()
@@ -277,13 +300,13 @@ func (c *recConverter) run() (string, []string, error) {
 		}
 		sb.WriteString(line + "\n")
 		if f.doc != "" {
-			sb.WriteString("  doc: " + f.doc + "\n")
+			sb.WriteString("  doc: " + oneLine(f.doc) + "\n")
 		}
 		if len(f.values) > 0 {
 			sb.WriteString("  values:\n")
 			for _, v := range f.values {
 				if d := f.valueDocs[v]; d != "" {
-					sb.WriteString("    " + v + ": " + d + "\n")
+					sb.WriteString("    " + v + ": " + oneLine(d) + "\n")
 				} else {
 					sb.WriteString("    " + v + "\n")
 				}
@@ -350,10 +373,8 @@ func (c *recConverter) run() (string, []string, error) {
 				b.Entries = append(b.Entries, arec.Entry{Field: arec.Field{Name: n, Value: v}})
 			}
 			for _, m := range []struct{ name, at, by string }{{"created", prov.CreatedAt, prov.CreatedBy}, {"updated", prov.UpdatedAt, prov.UpdatedBy}} {
-				at, okAt := r.Get(m.at)
-				by, _ := r.Get(m.by)
-				if okAt {
-					b.SetMeta(m.name, at, strings.ReplaceAll(strings.TrimSpace(by), " ", "_"))
+				if at, by, ok := c.meta(i+1, r, m.name, m.at, m.by); ok {
+					b.SetMeta(m.name, at, by)
 				}
 			}
 			sb.WriteString("\n" + b.Canonical("\n"))
@@ -365,8 +386,46 @@ func (c *recConverter) run() (string, []string, error) {
 		return "", nil, fmt.Errorf("internal error: the generated file does not parse: %v", err)
 	}
 	res := schema.Validate(doc, c.o.Output)
-	for _, i := range res.Errors() {
-		c.warnf("after import: %s", i.String())
+	for _, i := range res.Issues {
+		if i.Rule != "ref" || !i.Warning { // "not checked" references: the other files come later
+			c.warnf("after import: %s", strings.TrimPrefix(i.String(), "warning: "))
+		}
 	}
 	return out, c.warn, nil
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// meta converts the provenance fields of a record into an @ line: the date
+// in RFC 3339 (old forms are converted; without a zone, UTC is assumed) and
+// the actor without spaces. Problems are warnings.
+func (c *recConverter) meta(rec int, r *legacyrec.Block, name, atField, byField string) (at, by string, ok bool) {
+	at, okAt := r.Get(atField)
+	by, okBy := r.Get(byField)
+	by = strings.TrimSpace(by)
+	if !okAt {
+		if okBy {
+			c.warnf("record %d: %s without %s was dropped (@%s needs the date)", rec, byField, atField, name)
+		}
+		return "", "", false
+	}
+	if _, valid := schema.ParseDateTime(at); !valid {
+		t, zone, parsed := legacy.ParseDate(at)
+		if !parsed {
+			c.warnf("record %d: %s %q is not a date; @%s was dropped", rec, atField, at, name)
+			return "", "", false
+		}
+		converted := t.Format(time.RFC3339)
+		if !zone {
+			converted = t.UTC().Format(time.RFC3339)
+			c.warnf("record %d: %s %q has no time zone; UTC was assumed (%s)", rec, atField, at, converted)
+		}
+		at = converted
+	}
+	if strings.ContainsAny(by, " \t") {
+		fixed := strings.Join(strings.Fields(by), "_")
+		c.warnf("record %d: the actor %q has spaces; it became %q", rec, by, fixed)
+		by = fixed
+	}
+	return at, by, true
 }

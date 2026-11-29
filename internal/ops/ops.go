@@ -508,7 +508,7 @@ func insert(d *arec.Document, req Request, env Env) (string, error) {
 	}
 	for _, f := range t.sc.Fields {
 		if _, given := fields[f.Name]; f.Auto && !given {
-			r.Set(f.Name, []string{t.autoValue(f, now)}, false, order)
+			r.Set(f.Name, []string{t.autoValue(f, now)}, f.List, order)
 		}
 	}
 	if t.sc.Key != "" {
@@ -613,7 +613,30 @@ func (t *target) applyChanges(r *arec.Block, sets, apps []change, actor string, 
 	for _, c := range apps {
 		r.Append(c.field, c.vals, order)
 	}
+	t.normalize(r)
 	agent.Stamp(r, actor, now, false)
+}
+
+// normalize puts the declared lists of a record being written in their
+// canonical form (RN-21): a list written by hand on one line becomes a
+// block, and empty items are dropped.
+func (t *target) normalize(r *arec.Block) {
+	order := t.sc.Order()
+	for _, f := range r.Fields() {
+		def := t.sc.Def(f.Name)
+		if def == nil || !def.List {
+			continue
+		}
+		var items []string
+		for _, v := range f.Values() {
+			if v != "" {
+				items = append(items, v)
+			}
+		}
+		if !f.List || len(items) != len(f.Values()) {
+			r.Set(f.Name, items, true, order)
+		}
+	}
 }
 
 func update(d *arec.Document, req Request, env Env) (string, error) {
@@ -804,6 +827,11 @@ func atomically(d *arec.Document, fn func(*arec.Document, Request, Env) (string,
 	out, err := fn(c, req, env)
 	if err != nil {
 		return "", err
+	}
+	for _, b := range c.Records() {
+		if b.Dirty && b.Broken { // rewriting it would drop the lines that did not parse
+			return "", userErr("nothing was written: the record at line %d has syntax errors (see validate); fix it by hand first", b.Line)
+		}
 	}
 	if err := checkNoNewErrors(d, c, env); err != nil {
 		return "", err

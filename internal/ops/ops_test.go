@@ -523,3 +523,44 @@ func TestSupersedesNumericKey(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReviewOfTheFormat(t *testing.T) {
+	// a record with syntax errors is not rewritten: its broken lines would be lost
+	d := doc(t, "%agentrec 1\n%key k\n\n%field k line\n%field o line\n%field t text\n\nk: a\nt: |\n\tcom tab\no: 1\n")
+	_, err := Update(d, Request{Where: []query.Cond{w("k", "eq", "a")}, Set: map[string]any{"o": "2"}}, env())
+	mustErr(t, err, "the record at line 8 has syntax errors")
+	// declared lists: one-line form and empty items are fixed when the record is written
+	d = doc(t, "%agentrec 1\n%key k\n\n%field k line\n%field o line\n%field l list line\n%field n list int\n  auto:\n\nk: a\nl: x\n\nk: b\nl:\n  - p\n  -\n  - q\n")
+	for _, k := range []string{"a", "b"} {
+		if _, err := Update(d, Request{Where: []query.Cond{w("k", "eq", k)}, Set: map[string]any{"o": "z"}}, env()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := string(d.Bytes())
+	if !strings.Contains(got, "k: a\no: z\nl:\n  - x\n") || !strings.Contains(got, "k: b\no: z\nl:\n  - p\n  - q\n") {
+		t.Fatalf("lists:\n%s", got)
+	}
+	// auto on a list field writes a list
+	if _, err := Insert(d, Request{Record: map[string]any{"k": "c"}}, env()); err != nil || !strings.Contains(string(d.Bytes()), "k: c\nn:\n  - 1\n") {
+		t.Fatalf("auto list: %v\n%s", err, d.Bytes())
+	}
+	// a value that is not a path is refused even with broken: warn
+	d = doc(t, "%agentrec 1\n%key k\n\n%field k line\n%field o ref\n  file: notas/{}.md\n  broken: warn\n\nk: a\n")
+	_, err = Update(d, Request{Where: []query.Cond{w("k", "eq", "a")}, Set: map[string]any{"o": "../x"}}, envAt(filepath.Join(t.TempDir(), "a.arec")))
+	mustErr(t, err, `"../x" leaves the folder of the pattern`)
+	// an unreadable record target is "not checked", not an error, even with a file target
+	d = doc(t, "%agentrec 1\n%key k\n\n%field k line\n%field o ref\n  record: sumiu.arec\n  file: notas/{}.md\n\nk: a\no: talvez\n")
+	if rep, ok := Validate(d, fileEnv(filepath.Join(t.TempDir(), "a.arec"))); !ok || !strings.Contains(rep, "references not checked: sumiu.arec") {
+		t.Fatalf("unchecked target:\n%s", rep)
+	}
+}
+
+func TestBOMKept(t *testing.T) {
+	d := doc(t, "\ufeff%agentrec 1\n\nA: 1\n")
+	if _, err := Insert(d, Request{Record: map[string]any{"A": "2"}}, env()); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(d.Bytes()); !strings.HasPrefix(got, "\ufeff%agentrec 1\n\nA: 1\n\nA: 2\n") {
+		t.Fatalf("%q", got)
+	}
+}

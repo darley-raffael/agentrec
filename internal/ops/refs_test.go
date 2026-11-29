@@ -214,3 +214,16 @@ func mustRead(t *testing.T, p string) string {
 	}
 	return string(b)
 }
+
+func TestExpandSchemaPerTarget(t *testing.T) { // each target file has its own lists
+	dir := writeFiles(t, map[string]string{
+		"a.arec": "%agentrec 1\n%type A\n%key Id\n\n%field Id line\n%field tags list line\n\nId: x\ntags: só\n",
+		"b.arec": "%agentrec 1\n%type B\n%key Id\n\n%field Id line\n%field tags line\n\nId: y\ntags: um\n",
+	})
+	d := doc(t, "%agentrec 1\n%type R\n%key Id\n\n%field Id line\n%field r list ref\n  record: a.arec\n  record: b.arec\n\nId: 1\nr:\n  - x\n  - y\n")
+	got, err := Query(d, Request{Expand: []string{"r"}, Format: "json"}, fileEnv(filepath.Join(dir, "r.arec")))
+	flat := strings.Join(strings.Fields(got), "")
+	if err != nil || !strings.Contains(flat, `"tags":["só"]`) || !strings.Contains(flat, `"tags":"um"`) {
+		t.Fatalf("%v\n%s", err, got)
+	}
+}

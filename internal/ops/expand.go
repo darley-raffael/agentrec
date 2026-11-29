@@ -40,8 +40,7 @@ func (t *target) refTargetsOf(l *loader, field string) ([]*refTarget, error) {
 func (t *target) expand(tbl *render.Table, fields []string, env Env) error {
 	l := env.loader(t.d)
 	tbl.Expanded = map[string]map[string]*arec.Block{}
-	tbl.ExpandedList = map[string]func(string) bool{}
-	tbl.ExpandedValues = map[string]func(*arec.Block, string) []string{}
+	tbl.ExpandedSchema = map[*arec.Block]render.Schema{}
 	extra := map[string]int{} // target identity -> index in tbl.Extra
 	seen := map[*arec.Block]bool{}
 	for _, f := range fields {
@@ -74,8 +73,7 @@ func (t *target) expand(tbl *render.Table, fields []string, env Env) error {
 					continue
 				}
 				m[v] = b
-				tbl.ExpandedList[f] = rt.sc.IsList
-				tbl.ExpandedValues[f] = rt.sc.Values
+				tbl.ExpandedSchema[b] = render.Schema{IsList: rt.sc.IsList, Values: rt.sc.Values}
 				if seen[b] {
 					continue
 				}

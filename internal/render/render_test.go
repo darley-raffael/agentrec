@@ -65,7 +65,7 @@ func TestRecWithProvenance(t *testing.T) {
 	r := arec.NewRecord([]arec.Field{fl("Id", "1")})
 	r.SetMeta("created", "2026-11-29T10:00:00-03:00", "agent:x")
 	got := Rec(Table{Type: "R", Total: 1, Records: []*arec.Block{r}})
-	if got != "# R: 1 of 1 records\nId: 1\n@created: 2026-11-29T10:00:00-03:00 agent:x\n" {
+	if got != "# R: 1 of 1 records\nId: 1\n" { // provenance only when projected
 		t.Fatalf("%q", got)
 	}
 	vals := func(r *arec.Block, f string) []string {

@@ -99,10 +99,14 @@ type Block struct {
 	Meta    []Meta
 	Nodes   []Node // KindHeader: the directives of the block
 	Dirty   bool   // re-emit in canonical form when writing
+	// Broken is set when lines of the block were skipped because of syntax
+	// errors: rewriting it in canonical form would lose them.
+	Broken bool
 }
 
 // Document is a parsed .arec file.
 type Document struct {
+	BOM     bool // the file starts with a UTF-8 byte order mark (kept on write)
 	Version int
 	Blocks  []*Block
 	LE      string // line ending used by the file: "\n" or "\r\n"
@@ -218,6 +222,9 @@ func joinFull(ls []rawLine) string {
 func Parse(data []byte) (*Document, error) {
 	s := string(data)
 	doc := &Document{LE: "\n"}
+	if rest, ok := strings.CutPrefix(s, "\ufeff"); ok {
+		s, doc.BOM = rest, true
+	}
 	if i := strings.IndexByte(s, '\n'); i > 0 && s[i-1] == '\r' {
 		doc.LE = "\r\n"
 	}
@@ -393,6 +400,8 @@ func blockLines(ls []rawLine, i, indent int) ([]string, []int, int) {
 }
 
 func (d *Document) parseRecord(b *Block, ls []rawLine) {
+	before := len(d.Issues)
+	defer func() { b.Broken = len(d.Issues) > before }()
 	seen := map[string]bool{}
 	for i := 0; i < len(ls); {
 		l := ls[i]

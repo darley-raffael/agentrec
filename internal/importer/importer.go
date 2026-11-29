@@ -501,7 +501,9 @@ func build(recs []record, nested map[string]bool, o Options) (string, error) {
 					if lists[n] {
 						check = arec.CheckItem
 					}
-					for _, v := range f.values {
+					for k, v := range f.values {
+						v = strings.TrimRight(v, "\r\n") // a final line break is not kept
+						f.values[k] = v
 						if err := check(v); err != nil {
 							return "", fmt.Errorf("record %d, field %s: %v", i+1, f.name, err)
 						}

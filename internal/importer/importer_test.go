@@ -269,3 +269,30 @@ func TestFromRecfileTypes(t *testing.T) { // RN-38
 		t.Fatalf("records: %d", strings.Count(out, "\nId: "))
 	}
 }
+
+func TestFromRecfileReviewFixes(t *testing.T) {
+	in := "%rec: N\n%doc: Notas\n+ segunda linha\n%key: Id\n%auto: Id\n%sort: Created_at\n\n" +
+		"Id: 1\nCreated_at: 2026-11-02 10:00:00\nCreated_by: agente com espaço\n\n" +
+		"Id: 2\nUpdated_by: só o ator\n"
+	out, warnings, err := Run(strings.NewReader(in), Options{Source: "n.rec", Output: "n.arec", Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid(t, out, "n.arec")
+	for _, want := range []string{"  doc: Notas segunda linha\n", "%sort @created\n", "%field Id int\n  auto:\n",
+		"@created: 2026-11-02T10:00:00Z agente_com_espaço\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	all := strings.Join(warnings, "\n")
+	for _, want := range []string{"has no time zone; UTC was assumed", `the actor "agente com espaço" has spaces`, "Updated_by without Updated_at was dropped"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("warning %q missing:\n%s", want, all)
+		}
+	}
+	// a text ending with a line break (JSON) is imported without it
+	if out := run(t, `[{"a":"x\n"}]`, Options{Type: "A", Source: "a.json"}); !strings.Contains(out, "a: x\n") {
+		t.Fatal(out)
+	}
+}

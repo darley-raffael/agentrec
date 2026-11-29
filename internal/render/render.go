@@ -23,10 +23,17 @@ type Table struct {
 	// Expanded maps a reference field and one of its values to the
 	// referenced record (query expand); Extra holds those records grouped by
 	// type, rendered after the main table in recview and rec.
-	Expanded       map[string]map[string]*arec.Block
-	ExpandedList   map[string]func(field string) bool // lists of the referenced type
-	ExpandedValues map[string]func(r *arec.Block, field string) []string
+	Expanded map[string]map[string]*arec.Block
+	// ExpandedSchema tells, for each referenced record, which fields are
+	// lists and how to read values (each target file has its own schema).
+	ExpandedSchema map[*arec.Block]Schema
 	Extra          []Table
+}
+
+// Schema is what rendering needs from the schema of a file.
+type Schema struct {
+	IsList func(field string) bool
+	Values func(r *arec.Block, field string) []string
 }
 
 func (t Table) columns() []string {
@@ -164,7 +171,8 @@ func DecodeRecviewWith(s string, isList func(col string) bool) (header string, r
 }
 
 // Rec renders the records in canonical .arec form, separated by blank
-// lines; with a projection, only those fields (computed ones included).
+// lines; with a projection, only those fields (computed and provenance ones
+// included).
 func Rec(t Table) string {
 	cols := t.Fields
 	var parts []string
@@ -187,8 +195,7 @@ func Rec(t Table) string {
 			}
 			b = arec.NewRecord(fs)
 		} else {
-			b = arec.NewRecord(r.Fields())
-			b.Meta = r.Meta
+			b = arec.NewRecord(r.Fields()) // provenance only when projected (RN-32)
 		}
 		parts = append(parts, b.Canonical("\n"))
 	}
@@ -241,7 +248,8 @@ func JSON(t Table) string {
 			vals := make([]any, 0, len(raw))
 			for _, v := range raw {
 				if b := t.Expanded[c][v]; b != nil {
-					vals = append(vals, object(b, t.ExpandedValues[c], t.ExpandedList[c]))
+					sc := t.ExpandedSchema[b]
+					vals = append(vals, object(b, sc.Values, sc.IsList))
 				} else {
 					vals = append(vals, v)
 				}

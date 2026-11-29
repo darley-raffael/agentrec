@@ -1,6 +1,6 @@
 # Formato próprio (.arec)
 
-> Status: **aprovada** em 2026-11-29. Revisada no mesmo dia com uma revisão externa
+> Status: **concluída** em 2026-11-29 (release 0.4.0). Aprovada no mesmo dia. Revisada no mesmo dia com uma revisão externa
 > da sintaxe: lista sempre em bloco, opções de referência em propriedades, parser independente do
 > esquema e chave composta adiada.
 
@@ -328,7 +328,8 @@ O cabeçalho do `leituras.rec`, com campo derivado:
   formatação feita à mão ficam idênticos, byte a byte. Registros novos ou alterados são gravados na
   forma canônica:
   - campos na ordem das declarações;
-  - campos não declarados (em arquivo sem esquema) no fim, na ordem de chegada;
+  - campos não declarados (em arquivo sem esquema) no fim, em ordem alfabética (a entrada é um
+    mapa, sem ordem);
   - proveniência por último;
   - texto multilinha (e o valor `|`) em bloco `|`; espaços nas pontas de um valor de uma linha
     são preservados na forma de uma linha (`nome:  x` vale `" x"`);
@@ -442,3 +443,31 @@ O cabeçalho do `leituras.rec`, com campo derivado:
 
 Nenhuma. P-1 (sintaxe do cabeçalho), P-2 (palavras-chave em inglês), P-3 (`%agentrec_nested`,
 removido) e P-4 (chave composta, adiada) foram respondidas em 2026-11-29.
+
+## Rastreabilidade
+
+| Regra | Critério | Teste |
+|---|---|---|
+| RN-1 | CA-1 | `arec/arec_test.go` › `TestVersion`; `store/store_test.go` › `TestNotArecRefused` |
+| RN-2 | CA-2 | `ops/ops_test.go` › `TestTypeFromFileName`; `schema/schema_test.go` › `TestCompileExample` |
+| RN-3, RN-4 | CA-3 | `arec/arec_test.go` › `TestExample`, `TestPreservation`, `TestHeaderThenRecordWithoutBlank`, `TestNoFinalNewline` |
+| RN-5 | CA-1 | `store/store_test.go` › `TestNotArecRefused`; `cli/cli_test.go` › `TestEndToEnd` (`old.rec`) |
+| RN-6 a RN-11 | CA-4 | `arec/arec_test.go` › `TestForms`, `TestSyntaxIssues`; `schema/schema_test.go` › `TestBrokenHeaderStillValidates`; `ops/ops_test.go` › `TestReviewOfTheFormat` (registro com erro não é reescrito) |
+| RN-9 | CA-5 | `arec/arec_test.go` › `TestBlankLineInBlock`, `FuzzValue` |
+| RN-12 a RN-17 | CA-6 | `schema/schema_test.go` › `TestCompileExample`, `TestHeaderErrors`, `TestInference`; `ops/ops_test.go` › `TestInsertAndCanonical`, `TestReviewFixes` |
+| RN-18, RN-19 | CA-7 | `schema/schema_test.go` › `TestTypeChecks`; `query/query_test.go` › `TestOperators`; `ops/ops_test.go` › `TestDecimalComma`; `cli/cli_test.go` › `TestEndToEnd` |
+| RN-20 | — | `schema/schema_test.go` › `TestHeaderErrors` (`enum` sem `values`) |
+| RN-21, RN-22 | CA-8 | `ops/lists_test.go` › `TestListRead`, `TestListWrite`; `ops/ops_test.go` › `TestAppendCreatesList`, `TestReviewOfTheFormat`; `mcp/server_test.go` › `TestNearestMCP` |
+| RN-23 | — | `ops/ops_test.go` › `TestAuto`, `TestReviewOfTheFormat` (`auto` em lista) |
+| RN-24, RN-25 | CA-9 | `schema/schema_test.go` › `TestFileRefs`; `ops/refs_test.go` › `TestExternalRefsValidate`, `TestExternalRefWarn`, `TestExpandSeveralTargets`; `ops/ops_test.go` › `TestReviewOfTheFormat` |
+| RN-26 | — | `ops/refs_test.go` › `TestExpand`, `TestExpandSeveralTargets`, `TestExpandSchemaPerTarget` |
+| RN-27 | CA-10 | `ops/ops_test.go` › `TestQueryFormatsAndSort`; `ops/docs_test.go` › `TestSortDirectives` |
+| RN-28 | CA-11 | `ops/derive_test.go` › `TestDerivedField` |
+| RN-29, RN-30 | CA-12 | `agent/agent_test.go` › `TestStampAndActive`; `ops/ops_test.go` › `TestExpiresAndSupersedes`, `TestReviewFixes`; `schema/schema_test.go` › `TestSupersedes` |
+| RN-31 a RN-33 | CA-13 | `agent/agent_test.go` › `TestStampAndActive`; `query/query_test.go` › `TestOperators`, `TestSort`; `ops/ops_test.go` › `TestInsertValidation`; `render/render_test.go` › `TestRecWithProvenance`; `cli/cli_test.go` › `TestEndToEnd` |
+| RN-16 | CA-14 | `ops/ops_test.go` › `TestEnumNFC`; `schema/schema_test.go` › `TestTypeChecks`; `query/query_test.go` › `TestOperators` |
+| RN-34, RN-35 | CA-3 | `arec/arec_test.go` › `TestPreservation`, `TestSetOrder`, `FuzzRoundTrip`; `ops/ops_test.go` › `TestUpdate`, `TestOneOfTenViolates`, `TestBOMKept` |
+| RN-36 a RN-39 | CA-15 | `importer/importer_test.go` › `TestFromRecfile`, `TestFromRecfileTypes`, `TestFromRecfileReviewFixes`; `cli/cli_test.go` › `TestEndToEnd`; piloto conferido à mão (tarefa 16) |
+| RN-40 | CA-2 | `cli/cli_test.go` › `TestEndToEnd` (`-t`); `mcp/server_test.go` › `TestTools` |
+| RN-41 | CA-16 | `ops/docs_test.go` › `TestFieldAndValueDocs`, `TestDescribeRolesAndDerived` |
+| — | CA-17 | `benchmark/bench/run_arec.py` → `benchmark/results/phase0-arec.md`. **Não atendido à risca**: alterações têm diff idêntico, mas cada registro inserido ou removido com lista tem uma linha a mais (o cabeçalho do bloco). Decisão pendente com o usuário. |

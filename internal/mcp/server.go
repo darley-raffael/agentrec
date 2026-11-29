@@ -173,7 +173,7 @@ func actorOf(req *sdk.CallToolRequest, explicit string) string {
 	}
 	if req != nil && req.Session != nil {
 		if p := req.Session.InitializeParams(); p != nil && p.ClientInfo != nil && p.ClientInfo.Name != "" {
-			return "mcp:" + p.ClientInfo.Name
+			return "mcp:" + strings.Join(strings.Fields(p.ClientInfo.Name), "_") // actors have no spaces
 		}
 	}
 	return ""

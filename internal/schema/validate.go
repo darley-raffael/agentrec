@@ -167,8 +167,8 @@ func validateRecords(s *Schema, recs []*arec.Block, ext Resolver) []Issue {
 			}
 			if f.Derive != nil {
 				for _, val := range s.derive(r, f.Derive) {
-					if msg := f.Type.Check(val); msg != "" {
-						v.add(r, f.Derive.Source, "derive", fmt.Sprintf("derived field %s: %s", f.Name, msg), true, 0)
+					if msg := f.Type.Check(val); msg != "" { // RN-18: a value outside the type is an error
+						v.add(r, f.Derive.Source, "derive", fmt.Sprintf("derived field %s: %s", f.Name, msg), false, 0)
 					}
 				}
 			}
@@ -299,54 +299,62 @@ func (v *validator) checkRefs(recs []*arec.Block, ownKeys map[string]bool, ext R
 				if val == "" && f.List {
 					continue
 				}
-				ok, why, skip := v.matchTargets(f, val, resolve)
+				ok, why, skip, refused := v.matchTargets(f, val, resolve)
 				if ok || skip {
 					continue
 				}
-				v.add(r, f.Name, "ref", why, f.Warn, r.ItemLine(f.Name, i))
+				// a value that cannot be a path is refused even with broken: warn (RN-24)
+				v.add(r, f.Name, "ref", why, f.Warn && !refused, r.ItemLine(f.Name, i))
 			}
 		}
 	}
 }
 
 // matchTargets checks one value against the destinations of a field: valid
-// when it matches any of them. skip is true when no destination could be
-// checked (the warning about it is given once per field).
-func (v *validator) matchTargets(f *FieldDef, val string, resolve func(Target) *refCheck) (ok bool, why string, skip bool) {
+// when it matches any of them. skip is true when some destination could not
+// be checked: the value may be valid there (the warning about it is given
+// once per field, RN-25). refused is true when the value cannot be used as
+// a path in a file destination.
+func (v *validator) matchTargets(f *FieldDef, val string, resolve func(Target) *refCheck) (ok bool, why string, skip, refused bool) {
 	var whys []string
-	checked := false
+	unchecked := false
 	for _, t := range f.Targets {
 		switch t.Kind {
 		case "record":
 			rc := resolve(t)
 			if rc.keys == nil {
+				unchecked = true
 				continue
 			}
-			checked = true
 			if rc.keys[rc.sc.KeyNorm(val)] {
-				return true, "", false
+				return true, "", false, false
 			}
 			whys = append(whys, fmt.Sprintf("%q does not exist in %s", val, t.Path))
 		case "file":
-			if v.s.Path == "" {
-				continue // no file context: not checked
-			}
-			checked = true
 			p, bad, okPath := v.fileTarget(t.Path, val)
+			if !okPath && val != "" {
+				refused = true
+				whys = append(whys, bad)
+				continue
+			}
+			if v.s.Path == "" {
+				unchecked = true // no file context: not checked
+				continue
+			}
 			if !okPath {
 				whys = append(whys, bad)
 				continue
 			}
 			if _, err := os.Stat(p); err == nil {
-				return true, "", false
+				return true, "", false, false
 			}
 			whys = append(whys, fmt.Sprintf("file %s does not exist", strings.ReplaceAll(t.Path, "{}", val)))
 		}
 	}
-	if !checked {
-		return false, "", true
+	if unchecked && !refused {
+		return false, "", true, false
 	}
-	return false, strings.Join(whys, ", and "), false
+	return false, strings.Join(whys, ", and "), false, refused
 }
 
 func samePath(a, b string) bool {
