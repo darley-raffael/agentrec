@@ -57,9 +57,13 @@ respostas.
 
 ## Uso
 
+Nem o agente nem você precisam editar o cabeçalho: `agentrec schema` cria o arquivo e evolui o
+esquema (`add-field`, `drop-field`, `rename-field`, `set-type`, `set-doc`, `set-sort`, `derive`).
+
 ```sh
+agentrec schema init memoria.arec --key Id --field 'Texto text required' --field 'Tags list line'
 agentrec describe memoria.arec
-agentrec count memoria.arec -w 'Confianca = alta'
+agentrec count memoria.arec -w 'Tags has stack'
 agentrec insert memoria.arec -s Id=f2 -s 'Texto=Projeto usa Go' -s Tags=stack --actor agent:eu
 claude mcp add agentrec -- agentrec mcp /caminho/memoria.arec
 ```

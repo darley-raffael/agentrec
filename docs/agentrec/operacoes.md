@@ -5,8 +5,8 @@ description: CLI, servidor MCP, filtros e a saída compacta recview.
 
 # Operações
 
-As nove operações existem na CLI e no servidor MCP, com o mesmo comportamento: as duas
-interfaces chamam o mesmo código (`internal/ops`).
+As nove operações de dados e as operações de [esquema](#esquema) existem na CLI e no servidor
+MCP, com o mesmo comportamento: as duas interfaces chamam o mesmo código (`internal/ops`).
 
 | Operação | O que faz |
 |---|---|
@@ -148,6 +148,56 @@ As flags podem vir antes ou depois do arquivo. Cada comando tem `--help`.
 Códigos de saída: `0` sucesso; `1` erro de uso ou de validação; `2` conflito ou arquivo travado
 (pode repetir); `3` erro interno.
 
+## Esquema
+
+`agentrec schema` cria um arquivo com o esquema e muda o esquema sem editar o cabeçalho à mão. No
+MCP, é a ferramenta `schema`, com o parâmetro `op` e os mesmos dados.
+
+```sh
+agentrec schema init tarefas.arec --key id --field 'titulo line required' --field 'prazo date' --sort -prazo
+agentrec schema add-field tarefas.arec status --type enum --values 'aberta:a fazer' --values feita --required --default aberta
+agentrec schema set-doc tarefas.arec titulo='o que fazer' status.feita='concluída' '%type=tarefas do projeto'
+agentrec schema rename-field tarefas.arec titulo nome
+agentrec schema set-type tarefas.arec tags 'list line'
+agentrec schema set-sort tarefas.arec -- -prazo id
+agentrec schema derive leituras.arec video chave '^([^@]+)@'
+agentrec schema drop-field tarefas.arec prazo --dry-run
+```
+
+| Operação | O que faz |
+|---|---|
+| `init FILE` | Cria o arquivo (que não pode existir) com `%agentrec`, `%type` (padrão: o nome do arquivo, convertido em nome válido: `minhas-tarefas` → `minhas_tarefas`), `%key`, `%sort` e os campos. `--field` recebe uma linha de `%field`; campos com propriedades vão em `--json` (abaixo). O campo da chave, se não estiver entre os campos, é declarado como `line`. Sem campos, o arquivo aceita qualquer campo. |
+| `add-field FILE NOME` | Declara o campo depois do último `%field` (ou de `--after CAMPO`): `--type`, `--required`, `--unique`, `--doc`, `--values`, `--record`, `--file`, `--broken`, `--auto`, `--role`, ou o campo inteiro em `--json`. `--default` grava o valor nos registros que não têm o campo; sem ele, um campo `required` num arquivo com registros é recusado. Num arquivo sem `%field`, o primeiro `%field` fecha o esquema, então os outros campos dos registros são declarados junto, com o tipo deduzido dos valores (confira com `--dry-run`). `--values a,b,c` dá três valores; `--values 'a:documentação'` dá um valor documentado (a documentação pode ter vírgulas), um por flag. |
+| `drop-field FILE NOME` | Remove a declaração, o campo de todos os registros e do `%sort` (que some se ficar vazio). Recusa a chave e a origem de um derivado. |
+| `rename-field FILE DE PARA` | Renomeia na declaração, no `%key`, no `%sort`, na origem dos `derive:` e nos registros. Outros arquivos não mudam (um `ref` aponta para o valor da chave, não para o nome do campo), e comentários não são reescritos. |
+| `set-type FILE NOME TIPO` | Troca o tipo, mantendo `required` e `unique`. Os valores não são convertidos: cada um precisa valer no tipo novo. As propriedades que não cabem no tipo novo saem (e a saída lista quais); as que ele exige vêm por `--values`, `--record`, `--file`. De valor para lista, cada valor vira lista de um item; de volta, um registro com mais de um item é recusado. |
+| `set-doc FILE ALVO=TEXTO...` | Documenta campos (`campo`), valores de enum (`campo.valor`) e o tipo (`%type`, criado se faltar), vários numa operação. Texto vazio remove; `\n` quebra a linha. |
+| `set-sort FILE [CAMPO\|-CAMPO]...` | Substitui o `%sort`; sem campos, remove. Campo desconhecido é recusado. Use `--` antes de um campo com `-`. |
+| `derive FILE NOME ORIGEM REGEX` | Torna o campo calculado: grava `derive:`, tira o `required` e remove o campo dos registros. Cada valor gravado precisa ser igual ao calculado (comparado pelo tipo: `024` = `24` num `int`); senão, nada é gravado e a saída lista os registros divergentes. Um campo não declarado precisa de `--type`. |
+
+- **Tudo ou nada:** se o resultado tiver qualquer erro de esquema ou de validação que o arquivo
+  não tinha, nada é gravado e a mensagem lista os erros novos.
+- **Só o que muda:** no cabeçalho, só as linhas das diretivas alteradas são reescritas;
+  comentários, outras diretivas e a formatação feita à mão ficam idênticos. Registros alterados
+  vão para a forma canônica, como em qualquer escrita.
+- **Proveniência:** as operações de esquema não mudam `@created`/`@updated` e não pedem ator.
+- **`--dry-run`** (MCP: `dry_run: true`) faz tudo, inclusive a validação, e mostra o resultado sem
+  gravar; um erro na simulação é o mesmo da execução real.
+- **Saída:** uma linha de resumo e as diretivas como ficaram (`- %sort status` para uma
+  removida).
+
+Um campo, no `--json` do `add-field`, nos `fields` do `init` e no MCP:
+
+```json
+{"name": "status", "type": "enum", "required": true, "doc": "situação",
+ "values": ["aberta", {"value": "feita", "doc": "concluída"}]}
+```
+
+Os atributos são os da linha `%field` e das propriedades: `name`, `type` (`line`, `list ref`...),
+`required`, `unique`, `doc`, `values`, `record` e `file` (texto ou array), `broken`, `derive`,
+`role` e `auto`. O `--json` do `init` é o esquema inteiro: `{"type", "doc", "key", "sort",
+"fields"}`.
+
 ## Importar
 
 ```sh
@@ -225,7 +275,8 @@ Em clientes configurados por JSON:
   disco for trocado depois que o servidor subiu (por um `agentrec upgrade`), todas as respostas
   ganham um aviso no fim: `note: agentrec X is installed, but this MCP server is still Y; restart
   the MCP client to use the new version.`
-- As ferramentas têm o mesmo nome das operações. Com um arquivo só, o parâmetro `file` nem
+- As ferramentas têm o mesmo nome das operações, mais `schema` (ver [Esquema](#esquema)): o
+  servidor pode criar com `op: init` um arquivo que recebeu e que ainda não existe. Com um arquivo só, o parâmetro `file` nem
   aparece; com vários, aceita o caminho ou o nome do arquivo, desde que não seja ambíguo.
 - Expirados e substituídos são incluídos com `include: ["expired", "superseded"]`.
 - O ator padrão é `mcp:<nome do cliente>`. O parâmetro `actor` ou a variável `AGENTREC_ACTOR`

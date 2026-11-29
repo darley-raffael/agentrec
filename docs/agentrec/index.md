@@ -10,7 +10,8 @@ humanos e versionáveis no git: um tipo de registro por arquivo, o esquema no to
 por bloco. O formato se inspira no recfile do
 [GNU recutils](https://www.gnu.org/software/recutils/), mas não é compatível com ele desde a
 0.4. O agente não lê nem edita o arquivo diretamente: ele usa operações (`describe`, `query`,
-`count`, `aggregate`, `insert`, `update`, `upsert`, `delete`, `validate`), pela linha de comando ou por um servidor MCP.
+`count`, `aggregate`, `insert`, `update`, `upsert`, `delete`, `validate` e as de esquema, em
+`schema`), pela linha de comando ou por um servidor MCP.
 
 Usos típicos: memória de agentes (fatos, decisões, preferências), tarefas e specs, glossários e
 catálogos, saídas estruturadas e configuração editada a quatro mãos por humanos e agentes.
@@ -59,5 +60,7 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
   [`specs/arquivadas/2026-11-sort-invalido`](specs/arquivadas/2026-11-sort-invalido/sort-invalido.spec.md).
 - Formato próprio `.arec`, no lugar do superset de recfile (0.4):
   [`specs/arquivadas/2026-11-formato-proprio`](specs/arquivadas/2026-11-formato-proprio/formato-proprio.spec.md).
+- `agentrec schema` (criar o arquivo e evoluir o esquema por comando, #13):
+  [`specs/arquivadas/2026-11-esquema-por-comando`](specs/arquivadas/2026-11-esquema-por-comando/esquema-por-comando.spec.md).
   Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
   serem fechadas.

@@ -6,6 +6,22 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+### Adicionado
+
+- `agentrec schema`, para criar um arquivo e mudar o esquema sem editar o cabeçalho à mão (#13):
+  `init` (cria o arquivo com tipo, chave, ordem e campos; campos completos por `--json`),
+  `add-field` (com `--after` e `--default`), `drop-field`, `rename-field` (declaração, `%key`,
+  `%sort`, `derive:` e registros), `set-type` (inclusive valor ↔ lista), `set-doc` (campos,
+  valores de enum e o tipo, vários numa chamada), `set-sort` e `derive` (torna um campo gravado
+  em calculado, recusando se algum valor gravado diferir do calculado). Tudo ou nada, com
+  `--dry-run`; só as diretivas alteradas são reescritas e a proveniência não muda. No MCP, a
+  ferramenta `schema`, com `op`.
+
+### Corrigido
+
+- Um cabeçalho regravado pelo agentrec perdia os comentários entre diretivas e quebrava um `doc`
+  de várias linhas; agora cada diretiva é regravada sozinha e o `doc` multilinha vai em bloco `|`.
+
 ## [0.4.1] - 2026-11-29
 
 ### Adicionado

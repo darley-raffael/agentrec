@@ -108,7 +108,8 @@ sobreviveria à leitura. Uma quebra de linha no fim do valor é descartada.
 ## Esquema
 
 O cabeçalho tem diretivas que começam com `%`. Cada uma pode ter **propriedades** em linhas
-indentadas logo abaixo (`nome: valor`).
+indentadas logo abaixo (`nome: valor`). Para criar um arquivo ou mudar o esquema sem editar o
+cabeçalho à mão, use `agentrec schema` (ver [Operações](operacoes.md#esquema)).
 
 | Diretiva | O que faz |
 |---|---|
