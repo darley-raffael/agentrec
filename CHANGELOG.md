@@ -6,6 +6,8 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+## [0.5.0] - 2026-11-29
+
 ### Adicionado
 
 - `agentrec schema`, para criar um arquivo e mudar o esquema sem editar o cabeçalho à mão (#13):
@@ -173,7 +175,8 @@ Primeira versão.
 - Trava de arquivo e gravação atômica; códigos de saída para erro de uso, conflito e erro interno.
 - Binários para linux, macOS e windows (amd64 e arm64).
 
-[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.4.1...HEAD
+[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/darley-raffael/agentrec/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/darley-raffael/agentrec/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/darley-raffael/agentrec/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/darley-raffael/agentrec/compare/v0.3.1...v0.3.2
