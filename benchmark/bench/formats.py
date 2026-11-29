@@ -6,7 +6,8 @@
 - csv         CSV (listas unidas por ';', objetos aninhados achatados)
 - markdown    uma seção por registro com bullets (estilo arquivo de memória)
 - toon        TOON 4.4 via pacote oficial toon-format (to_toon é o encoder antigo, mantido p/ conferência)
-- rec         armazenamento canônico proposto (superset de recfile)
+- rec         armazenamento canônico até a 0.3 (superset de recfile)
+- arec        formato próprio a partir da 0.4 (spec formato-proprio)
 - recview     visão compacta proposta para o contexto (tabular, '|' como separador)
 """
 
@@ -163,6 +164,26 @@ def to_rec(tipo, recs):
                 first, *rest = scalar(item).split("\n")
                 lines.append(f"{k}: {first}")
                 lines += [f"+ {x}" for x in rest]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def to_arec(tipo, recs):
+    """Formato próprio (.arec): listas sempre em bloco ('- item'), texto
+    multilinha em bloco '|' e objetos achatados."""
+    lines = ["%agentrec 1", f"%type {tipo}", "%key Id", ""]
+    for r in recs:
+        for k, v in flatten(r).items():
+            if isinstance(v, list):
+                lines.append(f"{k}:")
+                lines += [f"  - {scalar(x)}" for x in v]
+                continue
+            text = scalar(v)
+            if "\n" in text:
+                lines.append(f"{k}: |")
+                lines += [f"  {x}" if x else "" for x in text.split("\n")]
+            else:
+                lines.append(f"{k}: {text}")
         lines.append("")
     return "\n".join(lines)
 

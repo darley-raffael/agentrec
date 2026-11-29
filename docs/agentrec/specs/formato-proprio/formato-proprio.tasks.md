@@ -5,8 +5,9 @@
 
 ## Onde parei
 
-- Última tarefa concluída: 14.
-- Próxima ação: tarefa 15 (benchmark).
+- Última tarefa concluída: 16.
+- Próxima ação: tarefa 17 (doc viva).
+- Em aberto: CA-17 não atendido à risca (ver tarefa 15), decisão do usuário.
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
   removidos serão listados na tarefa 13.
@@ -122,14 +123,24 @@
 
 ### Etapa 6: medições (commit 6)
 
-- [ ] 15. Benchmark: formato `arec` em `benchmark/bench/formats.py`, rodando a fase 0 (tokens e
+- [x] 15. Benchmark: formato `arec` em `benchmark/bench/formats.py`, rodando a fase 0 (tokens e
   diff) para `benchmark/results/phase0-arec.md`. (cobre CA-17; D-12)
   - Verificação: o diff do `.arec` não tem mais linhas alteradas que o do `.rec` em nenhum
     dataset. Os tokens ficam registrados.
-- [ ] 16. Piloto: `import` das cópias dos três `.rec` na pasta de rascunho, com `validate`,
+  - Resultado: **não atendido à risca** (`benchmark/results/phase0-arec.md`). Alterações de
+    campo têm diff idêntico; cada registro inserido ou removido com lista tem uma linha a mais (o
+    cabeçalho do bloco), o que dá +2 a +6 linhas nos datasets com listas. Tokens: +0% a +4%.
+    Decisão pendente com o usuário: aceitar e revisar o CA-17, ou rever "lista sempre em bloco".
+- [x] 16. Piloto: `import` das cópias dos três `.rec` na pasta de rascunho, com `validate`,
   comparação de contagem e de valores por chave, e consultas do dia a dia (`status =
   testada-falhou`, `--nearest idade=24 --per video`, `expand testes`). (cobre CA-15; D-11)
   - Verificação: relatório da comparação na resposta. O projeto piloto não é alterado.
+  - Resultado: os três arquivos convertem e passam no `validate` (o único aviso, `origem` =
+    `primeiros-3s`, já existia no `.rec`). Comparados com o binário 0.3.2: mesmos registros,
+    mesmos valores por chave e mesma proveniência (0 diferenças em 83 registros). As consultas
+    `status = testada-falhou`, `--nearest idade=24 --per video`, `--expand testes` e `--sort
+    -ficaram` dão a mesma saída. A comparação mostrou que o import gravava os campos na ordem de
+    aparição nos dados; passou a usar a ordem dos descritores (`%allowed`).
 
 ### Etapa 7: fechamento (commit 7)
 

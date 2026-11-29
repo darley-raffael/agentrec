@@ -72,17 +72,41 @@ func (c *recConverter) provenance() map[string]bool {
 	return c.sc.Agent.Provenance()
 }
 
-// order lists the fields: the key, then the fields seen in the data, then
-// the declared ones without values; provenance fields are not fields.
+// order lists the fields: the key, then the fields in the order the
+// descriptors first name them (%allowed usually lists them all), then the
+// fields seen only in the data; provenance fields are not fields.
 func (c *recConverter) order() []string {
 	prov := c.provenance()
 	var out []string
 	add := func(n string) {
-		if n != "" && !prov[n] && !slices.Contains(out, n) {
+		if n != "" && !prov[n] && legacyrec.ValidFieldName(n) && !strings.HasPrefix(n, "%") && !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}
 	add(c.sc.Key)
+	if c.set.Descriptor != nil {
+		for _, f := range c.set.Descriptor.Fields() {
+			words := strings.Fields(f.Value)
+			if len(words) == 0 {
+				continue
+			}
+			switch f.Name {
+			case "%mandatory", "%allowed", "%unique", "%singular", "%sort", "%auto", "%prohibit":
+				for _, w := range words {
+					add(strings.Trim(w, ",-"))
+				}
+			case "%type", "%agentrec_type":
+				for _, n := range strings.Split(words[0], ",") {
+					add(n)
+				}
+			case "%agentrec_list", "%agentrec_ref", "%agentrec_derive", "%agentrec_expires", "%agentrec_supersedes":
+				add(words[0])
+			case "%agentrec_doc":
+				n, _, _ := strings.Cut(words[0], ".")
+				add(n)
+			}
+		}
+	}
 	for _, f := range c.sc.Fields {
 		add(f.Name)
 	}
