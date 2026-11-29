@@ -330,7 +330,8 @@ O cabeçalho do `leituras.rec`, com campo derivado:
   - campos na ordem das declarações;
   - campos não declarados (em arquivo sem esquema) no fim, na ordem de chegada;
   - proveniência por último;
-  - texto multilinha, ou que começa ou termina com espaço, em bloco `|`;
+  - texto multilinha (e o valor `|`) em bloco `|`; espaços nas pontas de um valor de uma linha
+    são preservados na forma de uma linha (`nome:  x` vale `" x"`);
   - listas em bloco.
 - RN-35: A validação antes de gravar, o tudo ou nada, a trava de arquivo e os códigos de saída
   continuam como hoje.
@@ -380,6 +381,8 @@ O cabeçalho do `leituras.rec`, com campo derivado:
 - `-s idade=1,5` num `decimal` simples grava `1.5`; numa `list decimal`, grava os itens `1` e `5`.
 - Item de lista vazio (`- ` sem texto) é ignorado na escrita e é aviso no `validate`.
 - Um item de lista com quebra de linha é recusado na escrita.
+- Um texto multilinha que termina com linha vazia (ou só de espaços) é recusado na escrita: a
+  linha final não sobreviveria à leitura (RN-9).
 - Valor de `enum` digitado em NFD casa com o mesmo valor em NFC.
 - Arquivo vazio: recusado como sem `%agentrec`. Um `insert` num arquivo que não existe cria o
   arquivo com `%agentrec 1` e sem esquema.

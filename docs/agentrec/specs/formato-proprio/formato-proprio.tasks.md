@@ -5,8 +5,8 @@
 
 ## Onde parei
 
-- Última tarefa concluída: nenhuma (spec e plano aprovados em 2026-11-29).
-- Próxima ação: criar a branch `formato-proprio` e começar a tarefa 1.
+- Última tarefa concluída: 3 (etapa 1, pacote `internal/arec`).
+- Próxima ação: tarefa 4 (`internal/legacy`).
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
   removidos serão listados na tarefa 13.
@@ -15,22 +15,25 @@
 
 ### Etapa 1: pacote `internal/arec` (commit 1)
 
-- [ ] 1. Leitura de linhas e cabeçalho: `%agentrec N`, árvore de `Node` com propriedades
+- [x] 1. Leitura de linhas e cabeçalho: `%agentrec N`, árvore de `Node` com propriedades
   indentadas e bloco aninhado (`values`), comentários e linhas em branco. Também os erros que
   impedem a leitura (sem `%agentrec`, versão maior). (cobre RN-1, RN-3, RN-4, RN-12, RN-13,
   RN-15)
   - Verificação: `go test ./internal/arec` com o cabeçalho dos dois exemplos da spec lidos como
     árvore.
-- [ ] 2. Registros: as formas da RN-7 (valor, `|`, lista `- `), linha em branco no bloco (RN-9),
+- [x] 2. Registros: as formas da RN-7 (valor, `|`, lista `- `), linha em branco no bloco (RN-9),
   linhas `@` no fim (RN-11), campo repetido, tab e linha indentada solta. Os erros que não
   impedem a leitura vão para `Document.Issues`. (cobre RN-6 a RN-11)
   - Verificação: testes por forma e por erro, com a linha certa na mensagem.
-- [ ] 3. Escrita: `Bytes()` preservando o que não mudou (cabeçalho e blocos) e a forma canônica
+- [x] 3. Escrita: `Bytes()` preservando o que não mudou (cabeçalho e blocos) e a forma canônica
   dos blocos alterados (`|` para multilinha ou espaço nas pontas, lista em bloco, `@` por
   último). Também `Set`/`Append`/`Remove`/`InsertAfter`/`Clone`/`NewRecord` e a posição de campo
   novo pela ordem das declarações (D-5). (cobre RN-34; D-4, D-5)
   - Verificação: ida e volta idêntica com CRLF, comentários e formatação manual; `Set` num
     registro não muda os outros; fuzz `FuzzRoundTrip` rodando 30 s sem falha.
+  - Resultado: `FuzzRoundTrip` (45 s) e `FuzzValue` (30 s) sem falha. O fuzz mostrou que o bloco
+    `|` não protege espaços nas pontas: o `|` ficou só para multilinha (spec RN-34 ajustada), e
+    um texto multilinha terminado em linha vazia é recusado na escrita.
 
 ### Etapa 2: legado para o import (commit 2)
 

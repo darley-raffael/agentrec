@@ -1,0 +1,87 @@
+%agentrec 1
+# Antes de pauta/roteiro/arte: agentrec query canal/dados/aprendizados.arec -w "status = testada-falhou"
+%type Aprendizado
+  doc: o que funciona e o que não funciona nos canais, com estado e prova (chave = slug da lição)
+%key chave
+%sort data
+
+%field chave line
+%field data date required
+%field canal enum required
+  values:
+    zeca
+    imensitude
+    ambos
+%field area enum required
+  values:
+    entrada
+    meio
+    fim
+    roteiro
+    visual
+    camera
+    som
+    capa
+    titulo
+    interacao
+    formato
+    pauta
+    distribuicao
+%field status enum required
+  values:
+    hipotese: não testada ou em teste
+    observada: padrão nos dados, sem teste isolado
+    testada-ok: testada com 1 variável e funcionou
+    testada-falhou: testada com 1 variável (ou reprovada pelo usuário) e não funcionou
+    regra: confirmada várias vezes
+    descartada: deixou de valer
+%field evidencia enum required
+  values:
+    metrica
+    usuario
+    estudo
+%field licao text required
+%field testes list ref
+  record: leituras.arec
+  broken: warn
+  doc: leituras que provam a lição
+%field origem ref
+  record: canais.arec
+  file: ../estudos/{}.md
+  broken: warn
+  doc: canal de referência ou estudo
+%field memoria list ref
+  file: ../../memory/{}.md
+  broken: warn
+  doc: memória com o "como aplicar"
+%field arquivo ref
+  file: {}
+  broken: warn
+%field obs text
+
+chave: camera-parada-rampa
+data: 2026-11-24
+canal: imensitude
+area: camera
+status: observada
+evidencia: metrica
+licao: Câmera parada no meio = curva em rampa (perde gente sem parar)
+testes:
+  - C004@44h
+  - C002@48h
+memoria:
+  - camera-imersao
+obs: C004 −28 pontos entre 20 e 45 s × C002 quase plano
+@created: 2026-11-24T10:00:00-03:00 agent:canal
+
+chave: capa-contradicao
+data: 2026-11-25
+canal: imensitude
+area: capa
+status: hipotese
+evidencia: metrica
+licao: |
+  Capa com contradição visível segura o clique,
+  mas só quando o título não repete a contradição.
+@created: 2026-11-25T09:12:00-03:00 agent:canal
+@updated: 2026-11-28T18:13:00-03:00 agent:revisao
