@@ -316,3 +316,32 @@ func TestBrokenHeaderStillValidates(t *testing.T) { // RN-6, CA-4
 		}
 	}
 }
+
+func TestFileWildcard(t *testing.T) { // #20
+	dir := t.TempDir()
+	_ = os.MkdirAll(dir+"/estudos/sub", 0o755)
+	for _, f := range []string{"2026-11-26-primeiros-3s.md", "2026-11-25-intro.md", "2026-12-01-intro.md", "sub/2026-11-20-fundo.md"} {
+		_ = os.WriteFile(dir+"/estudos/"+f, nil, 0o644)
+	}
+	src := "%agentrec 1\n%key k\n\n%field k line\n%field origem ref\n  file: estudos/*-{}.md\n\n" +
+		"k: 1\norigem: primeiros-3s\n\nk: 2\norigem: intro\n\nk: 3\norigem: nada\n\nk: 4\norigem: fundo\n\nk: 5\norigem: a*b\n"
+	got := messages(Validate(parse(t, src), dir+"/a.arec").Issues)
+	want := []string{
+		`warning: line 12: a 2: field origem: "intro" matches 2 files (2026-11-25-intro.md, 2026-12-01-intro.md); rename one so the reference is not ambiguous`,
+		`line 15: a 3: field origem: no file matches estudos/*-nada.md`,
+		`line 18: a 4: field origem: no file matches estudos/*-fundo.md`, // * does not cross folders
+		`line 21: a 5: field origem: "a*b" has *, ?, [ or \, which a pattern with * cannot match literally`,
+	}
+	if strings.Count(got, "\n")+1 != len(want) {
+		t.Fatalf("got:\n%s", got)
+	}
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Fatalf("missing %q in:\n%s", w, got)
+		}
+	}
+	bad := "%agentrec 1\n\n%field o ref\n  file: x/**/{}.md\n%field p ref\n  file: x/?{}.md\n"
+	if got := messages(Compile(parse(t, bad), "").Issues); strings.Count(got, "file patterns accept only *") != 2 {
+		t.Fatalf("%s", got)
+	}
+}

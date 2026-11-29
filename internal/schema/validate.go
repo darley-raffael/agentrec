@@ -232,6 +232,9 @@ func (v *validator) fileTarget(pattern, val string) (string, string, bool) {
 			return "", fmt.Sprintf("%q leaves the folder of the pattern (..)", val), false
 		}
 	}
+	if strings.Contains(pattern, "*") && strings.ContainsAny(val, "*?[\\") {
+		return "", fmt.Sprintf("%q has *, ?, [ or \\, which a pattern with * cannot match literally", val), false
+	}
 	p := strings.ReplaceAll(pattern, "{}", val)
 	if !filepath.IsAbs(p) && v.s.Path != "" {
 		p = filepath.Join(filepath.Dir(v.s.Path), p)
@@ -300,6 +303,9 @@ func (v *validator) checkRefs(recs []*arec.Block, ownKeys map[string]bool, ext R
 					continue
 				}
 				ok, why, skip, refused := v.matchTargets(f, val, resolve)
+				if ok && why != "" { // matched, with a warning (several files)
+					v.add(r, f.Name, "ref", why, true, r.ItemLine(f.Name, i))
+				}
 				if ok || skip {
 					continue
 				}
@@ -311,7 +317,7 @@ func (v *validator) checkRefs(recs []*arec.Block, ownKeys map[string]bool, ext R
 }
 
 // matchTargets checks one value against the destinations of a field: valid
-// when it matches any of them. skip is true when some destination could not
+// when it matches any of them (why then carries a warning, if any). skip is true when some destination could not
 // be checked: the value may be valid there (the warning about it is given
 // once per field, RN-25). refused is true when the value cannot be used as
 // a path in a file destination.
@@ -345,10 +351,27 @@ func (v *validator) matchTargets(f *FieldDef, val string, resolve func(Target) *
 				whys = append(whys, bad)
 				continue
 			}
-			if _, err := os.Stat(p); err == nil {
-				return true, "", false, false
+			if !strings.Contains(t.Path, "*") {
+				if _, err := os.Stat(p); err == nil {
+					return true, "", false, false
+				}
+				whys = append(whys, fmt.Sprintf("file %s does not exist", strings.ReplaceAll(t.Path, "{}", val)))
+				continue
 			}
-			whys = append(whys, fmt.Sprintf("file %s does not exist", strings.ReplaceAll(t.Path, "{}", val)))
+			// a pattern with *: exactly one file should match (#20)
+			matches, _ := filepath.Glob(p)
+			switch len(matches) {
+			case 0:
+				whys = append(whys, fmt.Sprintf("no file matches %s", strings.ReplaceAll(t.Path, "{}", val)))
+			case 1:
+				return true, "", false, false
+			default:
+				names := make([]string, len(matches))
+				for k, m := range matches {
+					names[k] = filepath.Base(m)
+				}
+				return true, fmt.Sprintf("%q matches %d files (%s); rename one so the reference is not ambiguous", val, len(matches), strings.Join(names, ", ")), false, false
+			}
 		}
 	}
 	if unchecked && !refused {

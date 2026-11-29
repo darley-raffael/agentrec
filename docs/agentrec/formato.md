@@ -154,7 +154,7 @@ Um valor fora do tipo é erro, nunca aviso.
 | `doc: texto` | qualquer campo | Documenta o campo; o `describe` mostra. |
 | `values:` | `enum` | Um valor por linha, `valor` ou `valor: documentação`. |
 | `record: arquivo.arec` | `ref` | O valor é a chave de um registro nesse arquivo. |
-| `file: padrão` | `ref` | O valor aponta para um arquivo no disco; `{}` no padrão é trocado pelo valor. |
+| `file: padrão` | `ref` | O valor aponta para um arquivo no disco; `{}` no padrão é trocado pelo valor, e `*` casa qualquer trecho de um nome. |
 | `broken: warn` | `ref` | Referência quebrada vira aviso, e não erro (`broken: error` é o padrão). |
 | `derive: origem regex` | qualquer tipo | Campo calculado, nunca gravado (ver abaixo). |
 | `role: expires` / `role: supersedes` | `datetime` / `ref` | Papel especial (ver [Recursos para agentes](recursos-de-agente.md)). |
@@ -196,6 +196,11 @@ testes:
 - Com vários destinos, o valor é válido se casar com algum deles.
 - Num destino `file:`, o valor pode ter subpastas (`analises/x.md`), mas não pode ser absoluto
   nem ter o segmento `..`: o padrão decide de que pasta o arquivo vem.
+- O padrão aceita `*` para a parte do nome que o valor não carrega, como uma data:
+  `file: ../estudos/*-{}.md` faz `primeiros-3s` encontrar `2026-11-26-primeiros-3s.md`. O `*`
+  nunca atravessa pastas. Com `*`, o valor é válido se algum arquivo casar; se casarem vários, o
+  `validate` avisa a ambiguidade. Num padrão com `*`, um valor com `*`, `?`, `[` ou `\` é
+  recusado. `**`, `?` e `[` não valem no padrão.
 - `validate` e toda escrita conferem cada valor (cada item, numa lista). Se o arquivo de um
   `record:` não pode ser lido, ou não tem `%key`, o resultado é um aviso ("not checked"), não
   erro. Sem contexto de arquivo, as referências também ficam "not checked".

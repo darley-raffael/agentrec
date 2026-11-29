@@ -76,7 +76,9 @@ Como cada arquivo tem um tipo, as referências apontam para arquivos:
 ```
 
 - `record:` aponta para a chave de outro `.arec` (ou do próprio arquivo); `file:` aponta para um
-  arquivo no disco, com `{}` no lugar do valor. Com vários destinos, vale o primeiro que casar.
+  arquivo no disco, com `{}` no lugar do valor e `*` para partes do nome que o valor não tem
+  (`file: ../estudos/*-{}.md` acha `2026-11-26-primeiros-3s.md`). Com vários destinos, vale o
+  primeiro que casar.
 - Com `broken: warn`, referências quebradas desse campo são avisos: o `validate` lista e as
   escritas passam. Serve para adotar referências aos poucos num banco que já tem referências
   antigas quebradas. Para barrar referências quebradas novas num pre-commit ou CI, use

@@ -6,6 +6,15 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+## [0.4.1] - 2026-11-29
+
+### Adicionado
+
+- Destino `file:` com `*` no padrão, para nomes com uma parte que o valor não carrega, como a
+  data de um estudo: `file: ../estudos/*-{}.md` faz `primeiros-3s` encontrar
+  `2026-11-26-primeiros-3s.md`. O `*` não atravessa pastas; vários arquivos casando é aviso de
+  ambiguidade (#20).
+
 ### Corrigido
 
 - `agentrec import` de um recfile descartava os comentários do topo do arquivo e os de dentro
@@ -148,7 +157,8 @@ Primeira versão.
 - Trava de arquivo e gravação atômica; códigos de saída para erro de uso, conflito e erro interno.
 - Binários para linux, macOS e windows (amd64 e arm64).
 
-[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.4.0...HEAD
+[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/darley-raffael/agentrec/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/darley-raffael/agentrec/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/darley-raffael/agentrec/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/darley-raffael/agentrec/compare/v0.3.0...v0.3.1

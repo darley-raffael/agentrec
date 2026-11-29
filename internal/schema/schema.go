@@ -456,6 +456,10 @@ func (s *Schema) compileProperty(f *FieldDef, c arec.Node) {
 			s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("file needs a pattern with {} for the value, e.g. 'notes/{}.md'; got %q", v))
 			return
 		}
+		if strings.Contains(v, "**") || strings.ContainsAny(v, "?[") {
+			s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("file patterns accept only * (any part of a name, never a folder); got %q", v))
+			return
+		}
 		f.Targets = append(f.Targets, Target{Kind: "file", Path: v, Line: c.Line})
 	case "broken":
 		switch v {
