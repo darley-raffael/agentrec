@@ -40,8 +40,24 @@ func (b *Block) Canonical(le string) string {
 	case KindBlank:
 		return le
 	case KindHeader:
-		for _, n := range b.Nodes {
-			writeNode(&sb, n, "", le)
+		if b.Parts == nil {
+			for _, n := range b.Nodes {
+				writeNode(&sb, n, "", le, 0)
+			}
+			return sb.String()
+		}
+		for _, p := range b.Parts {
+			if s := sb.String(); s != "" && !strings.HasSuffix(s, "\n") {
+				sb.WriteString(le) // the last line of the file may have no line ending
+			}
+			switch {
+			case p.Directive < 0:
+				sb.WriteString(p.Raw)
+			case p.Dirty || p.Raw == "":
+				writeNode(&sb, b.Nodes[p.Directive], "", le, 0)
+			default:
+				sb.WriteString(p.Raw)
+			}
 		}
 		return sb.String()
 	}
@@ -86,21 +102,35 @@ func (b *Block) Canonical(le string) string {
 	return sb.String()
 }
 
-func writeNode(sb *strings.Builder, n Node, indent, le string) {
+// writeNode writes a directive (depth 0), a property (depth 1, always
+// "name:" even when empty) or a nested item such as an enum value (depth 2,
+// "name" alone when it has no value). A value over several lines, or the
+// value "|", is written as a "|" block.
+func writeNode(sb *strings.Builder, n Node, indent, le string, depth int) {
 	line := indent + n.Name
 	switch {
-	case strings.HasPrefix(n.Name, "%"):
+	case depth == 0:
 		if n.Value != "" {
 			line += " " + n.Value
 		}
+	case needsBlock(n.Value):
+		sb.WriteString(line + ": |" + le)
+		for l := range strings.SplitSeq(n.Value, "\n") {
+			if l == "" {
+				sb.WriteString(le)
+			} else {
+				sb.WriteString(indent + "  " + l + le)
+			}
+		}
+		return
 	case n.Value != "":
 		line += ": " + n.Value
-	case len(n.Children) > 0:
+	case len(n.Children) > 0 || depth == 1 || n.Name == "":
 		line += ":"
 	}
 	sb.WriteString(line + le)
 	for _, c := range n.Children {
-		writeNode(sb, c, indent+"  ", le)
+		writeNode(sb, c, indent+"  ", le, depth+1)
 	}
 }
 
@@ -307,6 +337,13 @@ func (d *Document) Clone() *Document {
 		nb := *b
 		nb.Entries = append([]Entry(nil), b.Entries...)
 		nb.Meta = append([]Meta(nil), b.Meta...)
+		if b.Nodes != nil {
+			nb.Nodes = make([]Node, len(b.Nodes))
+			for j, n := range b.Nodes {
+				nb.Nodes[j] = cloneNode(n)
+			}
+		}
+		nb.Parts = append([]Part(nil), b.Parts...)
 		c.Blocks[i] = &nb
 	}
 	return c

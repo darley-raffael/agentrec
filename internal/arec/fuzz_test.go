@@ -13,6 +13,7 @@ func FuzzRoundTrip(f *testing.F) {
 		"%agentrec 1\r\n%field a line\r\n  doc: d\r\n\r\na: |\r\n  x\r\n\r\n  y\r\n",
 		"# c\n%agentrec 1\n\na: 1\n@created: 2026-01-01T00:00:00Z a\n\n\nb:  x \n",
 		"%agentrec 1\n%field s enum\n  values:\n    a: um\n    b\n\ns: a\n",
+		"%agentrec 1\n# c\n%type T\n  doc: |\n    a\n\n    b\n%field a line\n  auto:\n",
 	} {
 		f.Add(s)
 	}
@@ -28,8 +29,12 @@ func FuzzRoundTrip(f *testing.F) {
 			return // canonical comparison only for clean LF files
 		}
 		before := fields(d)
+		hdrBefore := headerString(d)
 		for _, b := range d.Records() {
 			b.Dirty = true
+		}
+		for _, r := range d.Directives() {
+			d.SetDirective(r, d.Directive(r))
 		}
 		d2, err := Parse(d.Bytes())
 		if err != nil {
@@ -37,6 +42,9 @@ func FuzzRoundTrip(f *testing.F) {
 		}
 		if len(d2.Issues) > 0 {
 			t.Fatalf("canonical output has issues: %v\n%q", d2.Issues, d.Bytes())
+		}
+		if h := headerString(d2); h != hdrBefore {
+			t.Fatalf("canonical changed the header:\n%s\n%s\n%q", hdrBefore, h, d.Bytes())
 		}
 		if after := fields(d2); after != before {
 			t.Fatalf("canonical changed the fields:\n%s\n%s\n%q", before, after, d.Bytes())

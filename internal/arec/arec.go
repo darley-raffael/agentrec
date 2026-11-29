@@ -90,6 +90,16 @@ func (n Node) Child(name string) (Node, bool) {
 	return Node{}, false
 }
 
+// Part is a piece of a header block: one directive with its properties, or
+// loose lines (comments, malformed lines) between directives. Parts let a
+// header be edited one directive at a time while the rest of the block keeps
+// its bytes (esquema-por-comando D-2).
+type Part struct {
+	Raw       string // original text with line endings ("" for a new directive)
+	Directive int    // index in Block.Nodes; -1 for loose lines
+	Dirty     bool   // re-emit the directive in canonical form
+}
+
 // Block is a contiguous region of the file.
 type Block struct {
 	Kind    Kind
@@ -98,6 +108,7 @@ type Block struct {
 	Entries []Entry
 	Meta    []Meta
 	Nodes   []Node // KindHeader: the directives of the block
+	Parts   []Part // KindHeader read from a file: the block in order (nil for new blocks)
 	Dirty   bool   // re-emit in canonical form when writing
 	// Broken is set when lines of the block were skipped because of syntax
 	// errors: rewriting it in canonical form would lose them.
@@ -334,6 +345,7 @@ func (d *Document) parseGroup(ls []rawLine, seenRecord bool) []*Block {
 	if seenRecord {
 		d.issue(h.Line, "directives must come before the first record; %s is ignored", h.Nodes[0].Name)
 		h.Nodes = nil
+		h.Parts = []Part{{Raw: h.Raw, Directive: -1}}
 	}
 	out := []*Block{h}
 	if end < len(ls) {
@@ -514,26 +526,38 @@ func (d *Document) parseMeta(b *Block, l rawLine) {
 	b.Meta = append(b.Meta, m)
 }
 
-// parseHeader reads directives and their indented properties into nodes.
+// parseHeader reads directives and their indented properties into nodes,
+// and splits the block into parts (one per directive, loose lines between).
 func (d *Document) parseHeader(b *Block, ls []rawLine) {
+	loose := func(l rawLine) {
+		if n := len(b.Parts); n > 0 && b.Parts[n-1].Directive < 0 {
+			b.Parts[n-1].Raw += l.full
+		} else {
+			b.Parts = append(b.Parts, Part{Raw: l.full, Directive: -1})
+		}
+	}
 	for i := 0; i < len(ls); {
 		l := ls[i]
 		t := l.text
 		switch {
 		case strings.HasPrefix(t, "#"), isBlank(t):
+			loose(l)
 			i++
 			continue
 		case indented(t):
 			if d.checkIndent(l) {
 				d.issue(l.num, "indented line without a directive above it")
 			}
+			loose(l)
 			i++
 			continue
 		case !strings.HasPrefix(t, "%"):
 			d.issue(l.num, "expected a directive ('%%field ...') or a blank line before the first record, got %q", t)
+			loose(l)
 			i++
 			continue
 		}
+		start := i
 		name, value, _ := strings.Cut(t, " ")
 		n := Node{Name: name, Value: strings.TrimSpace(value), Line: l.num}
 		i++
@@ -545,6 +569,7 @@ func (d *Document) parseHeader(b *Block, ls []rawLine) {
 		}
 		n.Children = d.parseNodes(lines, nums)
 		i = next
+		b.Parts = append(b.Parts, Part{Raw: joinFull(ls[start:i]), Directive: len(b.Nodes)})
 		b.Nodes = append(b.Nodes, n)
 	}
 }
