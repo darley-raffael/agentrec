@@ -285,7 +285,7 @@ func Compile(d *arec.Document, path string) *Schema {
 		}
 		if n.Name != "%field" {
 			if prev, dup := seen[n.Name]; dup {
-				s.issueAt(n.Line, n.Name, "", fmt.Sprintf("%s appears twice (first at line %d); only one is allowed", n.Name, prev))
+				s.issueAt(n.Line, n.Name, "", fmt.Sprintf("%s appears twice%s; only one is allowed", n.Name, firstAt(prev)))
 				continue
 			}
 			seen[n.Name] = n.Line
@@ -334,6 +334,15 @@ func Compile(d *arec.Document, path string) *Schema {
 	return s
 }
 
+// firstAt points to the first occurrence of something repeated, when it has
+// a line (a directive added by a schema operation has none yet).
+func firstAt(line int) string {
+	if line == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (first at line %d)", line)
+}
+
 func (s *Schema) issueAt(line int, rule, field, msg string) {
 	if line == 0 {
 		line = s.line
@@ -358,7 +367,7 @@ func (s *Schema) compileField(n arec.Node) {
 		return
 	}
 	if prev := s.byName[name]; prev != nil {
-		s.issueAt(n.Line, "%field", name, fmt.Sprintf("%s is declared twice (first at line %d)", name, prev.Line))
+		s.issueAt(n.Line, "%field", name, fmt.Sprintf("%s is declared twice%s", name, firstAt(prev.Line)))
 		return
 	}
 	f := &FieldDef{Name: name, Line: n.Line}
@@ -711,4 +720,11 @@ func mergeKind(a, b string) string {
 		return "text"
 	}
 	return "line"
+}
+
+// PropAllowed reports whether a %field property applies to a type kind
+// ("doc" and "derive" apply to any kind; "values" only to enum...).
+func PropAllowed(prop, kind string) bool {
+	kinds, known := propKinds[prop]
+	return known && (kinds == nil || slices.Contains(kinds, kind))
 }

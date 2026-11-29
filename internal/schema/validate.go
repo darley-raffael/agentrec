@@ -19,7 +19,11 @@ type Issue struct {
 	Rule    string
 	Msg     string
 	Warning bool
-	ident   string // stable identity of the record (independent of line numbers)
+	// Pos is the position of the record among the records (1-based; 0 for
+	// syntax and header issues). Schema operations neither add nor remove
+	// records, so they compare issues by position (esquema-por-comando RN-2).
+	Pos   int
+	ident string // stable identity of the record (independent of line numbers)
 }
 
 func (i Issue) String() string {
@@ -116,12 +120,13 @@ func ValidateWith(d *arec.Document, path string, ext Resolver) *Result {
 type validator struct {
 	s   *Schema
 	out []Issue
+	pos map[*arec.Block]int
 }
 
 func (v *validator) add(r *arec.Block, field, rule, msg string, warning bool, line int) {
 	i := Issue{Type: v.s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning, Line: line}
 	if r != nil {
-		i.Record, i.ident = RecordLabel(v.s, r), recordIdent(r)
+		i.Record, i.ident, i.Pos = RecordLabel(v.s, r), recordIdent(r), v.pos[r]
 		if i.Line == 0 {
 			i.Line = r.Line
 			if field != "" {
@@ -133,7 +138,10 @@ func (v *validator) add(r *arec.Block, field, rule, msg string, warning bool, li
 }
 
 func validateRecords(s *Schema, recs []*arec.Block, ext Resolver) []Issue {
-	v := &validator{s: s}
+	v := &validator{s: s, pos: make(map[*arec.Block]int, len(recs))}
+	for k, r := range recs {
+		v.pos[r] = k + 1
+	}
 	keys := map[string]bool{}
 	keySeen := map[string]bool{}
 	uniqueSeen := map[string]map[string]bool{}

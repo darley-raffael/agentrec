@@ -208,28 +208,32 @@ func Count(d *arec.Document, req Request, env Env) (string, error) {
 
 // ---------- writes ----------
 
-func errorIdents(d *arec.Document, env Env) map[string]bool {
-	out := map[string]bool{}
-	for _, i := range schema.ValidateWith(d, env.Path, env.resolver(d)).Errors() {
-		out[i.Identity()] = true
-	}
-	return out
-}
-
 // checkNoNewErrors enforces all-or-nothing writes: the edited copy is
 // rejected if it has any validation error that the original did not have.
 // Errors that already existed in untouched records (e.g. hand edits) do not
 // block the write. The original is only validated when the copy has errors,
 // so the common case costs a single validation.
 func checkNoNewErrors(orig, edited *arec.Document, env Env) error {
+	return checkNoNewErrorsBy(orig, edited, env, nil)
+}
+
+// checkNoNewErrorsBy is checkNoNewErrors with another identity for issues:
+// ident(issue, before) (nil: Issue.Identity).
+func checkNoNewErrorsBy(orig, edited *arec.Document, env Env, ident func(schema.Issue, bool) string) error {
 	errs := schema.ValidateWith(edited, env.Path, env.resolver(edited)).Errors()
 	if len(errs) == 0 {
 		return nil
 	}
-	before := errorIdents(orig, env)
+	if ident == nil {
+		ident = func(i schema.Issue, _ bool) string { return i.Identity() }
+	}
+	before := map[string]bool{}
+	for _, i := range schema.ValidateWith(orig, env.Path, env.resolver(orig)).Errors() {
+		before[ident(i, true)] = true
+	}
 	var msgs []string
 	for _, i := range errs {
-		if !before[i.Identity()] {
+		if !before[ident(i, false)] {
 			i.Line = 0 // lines of the edited version are meaningless to the caller
 			msgs = append(msgs, i.String())
 		}
@@ -828,16 +832,27 @@ func atomically(d *arec.Document, fn func(*arec.Document, Request, Env) (string,
 	if err != nil {
 		return "", err
 	}
-	for _, b := range c.Records() {
-		if b.Dirty && b.Broken { // rewriting it would drop the lines that did not parse
-			return "", userErr("nothing was written: the record at line %d has syntax errors (see validate); fix it by hand first", b.Line)
-		}
-	}
-	if err := checkNoNewErrors(d, c, env); err != nil {
+	if err := commit(d, c, env); err != nil {
 		return "", err
 	}
-	*d = *c
 	return out, nil
+}
+
+// commit replaces d with its edited copy c, unless c rewrites a record with
+// syntax errors or has validation errors that d did not have.
+func commit(d, c *arec.Document, env Env) error { return commitBy(d, c, env, nil) }
+
+func commitBy(d, c *arec.Document, env Env, ident func(schema.Issue, bool) string) error {
+	for _, b := range c.Records() {
+		if b.Dirty && b.Broken { // rewriting it would drop the lines that did not parse
+			return userErr("nothing was written: the record at line %d has syntax errors (see validate); fix it by hand first", b.Line)
+		}
+	}
+	if err := checkNoNewErrorsBy(d, c, env, ident); err != nil {
+		return err
+	}
+	*d = *c
+	return nil
 }
 
 // Insert creates a record.

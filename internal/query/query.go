@@ -457,3 +457,9 @@ func compareKind(kind, a, b string) int {
 	}
 	return strings.Compare(a, b)
 }
+
+// Equal compares two values of a field the way the '=' condition does:
+// numbers by value, dates as instants, enum values in NFC.
+func Equal(s *schema.Schema, field, a, b string) bool {
+	return compiled{kind: s.Kind(field)}.equalTo(a, b)
+}
