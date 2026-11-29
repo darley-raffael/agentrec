@@ -5,8 +5,8 @@
 
 ## Onde parei
 
-- Última tarefa concluída: 3 (etapa 1, pacote `internal/arec`).
-- Próxima ação: tarefa 4 (`internal/legacy`).
+- Última tarefa concluída: 4 (etapa 2, `internal/legacy`).
+- Próxima ação: tarefa 5 (`schema` sobre `arec`), início da troca da base.
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
   removidos serão listados na tarefa 13.
@@ -37,13 +37,15 @@
 
 ### Etapa 2: legado para o import (commit 2)
 
-- [ ] 4. `internal/legacy`: cópia só de leitura do parser `rec` e da leitura dos descritores
+- [x] 4. `internal/legacy`: cópia só de leitura do parser `rec` e da leitura dos descritores
   (`%type`, `%mandatory`, `%unique`, `%singular`, `%key`, `%sort`, `%doc`, `%auto`,
   `%agentrec_list/type/ref/derive/doc/expires/supersedes/nested`, nomes padrão de proveniência),
   devolvendo uma estrutura simples para o import. Sem escrita e sem validação. (prepara RN-36 a
   RN-39; D-2)
   - Verificação: `go test ./internal/legacy` lendo os `.rec` de `testdata` e os do piloto
     (cópias).
+  - Resultado: cópia de `rec` (sem a escrita) e de `schema` (compile e tipos; de `validate.go`
+    ficou só o `Issue`). Os `.rec` do piloto são conferidos na tarefa 16.
 
 ### Etapa 3: troca da base (commit 3, só compila no fim)
 
