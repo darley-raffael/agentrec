@@ -16,17 +16,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Install GNU recutils (reference for compatibility tests)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y recutils
-      - name: Install GNU recutils (macOS)
-        if: runner.os == 'macOS'
-        run: brew install recutils
       - run: go vet ./...
       - run: go test ./...
       - name: Fuzz the parser briefly
         if: runner.os == 'Linux'
-        run: go test ./internal/rec -run '^$' -fuzz FuzzRoundTrip -fuzztime 30s
+        run: |
+          go test ./internal/arec -run '^$' -fuzz FuzzRoundTrip -fuzztime 30s
+          go test ./internal/arec -run '^$' -fuzz FuzzValue -fuzztime 20s
 
   snapshot:
     runs-on: ubuntu-latest

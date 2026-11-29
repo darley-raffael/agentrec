@@ -5,8 +5,8 @@
 
 ## Onde parei
 
-- Última tarefa concluída: 13 (etapas 3 e 4 num commit só).
-- Próxima ação: tarefa 14 (CI sem recutils).
+- Última tarefa concluída: 14.
+- Próxima ação: tarefa 15 (benchmark).
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
   removidos serão listados na tarefa 13.
@@ -115,8 +115,10 @@
 
 ### Etapa 5: CI (commit 5)
 
-- [ ] 14. `ci.yml` sem a instalação do recutils. Conferir que o `release.yml` não depende dele.
+- [x] 14. `ci.yml` sem a instalação do recutils. Conferir que o `release.yml` não depende dele.
   - Verificação: CI verde na branch.
+  - Resultado: o fuzz do CI passou para o `arec` (`FuzzRoundTrip` e `FuzzValue`); o `release.yml`
+    e o `.goreleaser.yaml` não citam o recutils.
 
 ### Etapa 6: medições (commit 6)
 
