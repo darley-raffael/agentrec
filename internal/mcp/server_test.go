@@ -60,7 +60,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if strings.Join(names, ",") != "aggregate,count,delete,describe,insert,query,update,upsert,validate" {
+	if strings.Join(names, ",") != "aggregate,count,delete,describe,insert,query,schema,update,upsert,validate" {
 		t.Fatalf("tools: %v", names)
 	}
 
@@ -266,5 +266,68 @@ func TestFileMatching(t *testing.T) {
 	}
 	if _, err := s.file("/elsewhere/b.arec"); err == nil {
 		t.Fatal("a different path with the same basename must not match")
+	}
+}
+
+func TestSchemaTool(t *testing.T) { // esquema-por-comando RN-1 — CA-1, CA-18 (MCP)
+	dir := t.TempDir()
+	f := filepath.Join(dir, "tarefas.arec")
+	cs := connect(t, f)
+	args := map[string]any{"op": "init", "type_name": "Tarefa", "key": "id", "fields": []any{
+		map[string]any{"name": "status", "type": "enum", "values": []any{map[string]any{"value": "aberta", "doc": "a fazer"}, "feita"}},
+		map[string]any{"name": "dono", "type": "ref", "record": "pessoas.arec", "broken": "warn"},
+	}}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "init", "dry_run": true, "key": "id"}); isErr || !strings.HasPrefix(out, "dry run") {
+		t.Fatal(out)
+	}
+	if _, err := os.Stat(f); err == nil {
+		t.Fatal("dry run created the file")
+	}
+	if out, isErr := call(t, cs, "schema", args); isErr {
+		t.Fatal(out)
+	}
+	got, _ := os.ReadFile(f)
+	want := "%agentrec 1\n%type Tarefa\n%key id\n\n%field id line\n%field status enum\n  values:\n    aberta: a fazer\n    feita\n%field dono ref\n  record: pessoas.arec\n  broken: warn\n"
+	if string(got) != want {
+		t.Fatalf("%q", got)
+	}
+	if out, isErr := call(t, cs, "insert", map[string]any{"record": map[string]any{"id": "1", "status": "aberta"}}); isErr {
+		t.Fatal(out)
+	}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "add-field", "spec": map[string]any{"name": "prazo", "type": "date", "doc": "até quando"}}); isErr {
+		t.Fatal(out)
+	}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "set-doc", "docs": map[string]any{"status.feita": "pronta", "%type": "o que fazer"}}); isErr {
+		t.Fatal(out)
+	}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "rename-field", "field": "prazo", "to": "ate"}); isErr {
+		t.Fatal(out)
+	}
+	got, _ = os.ReadFile(f)
+	for _, s := range []string{"%type Tarefa\n  doc: o que fazer\n", "    feita: pronta\n", "%field ate date\n  doc: até quando\n"} {
+		if !strings.Contains(string(got), s) {
+			t.Fatalf("missing %q:\n%s", s, got)
+		}
+	}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "init"}); !isErr || !strings.Contains(out, "already exists") {
+		t.Fatal(out)
+	}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "set-type", "field": "status", "type": "int"}); !isErr || !strings.Contains(out, "nothing was written") {
+		t.Fatal(out)
+	}
+	// spec without name/type: add-field takes the name from field; set-type
+	// takes only the properties of the new type (review finding)
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "add-field", "field": "resp", "spec": map[string]any{"type": "line"}}); isErr {
+		t.Fatal(out)
+	}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "set-type", "field": "resp", "type": "list ref", "spec": map[string]any{"record": []any{"pessoas.arec"}, "file": "notas/{}.md"}}); isErr {
+		t.Fatal(out)
+	}
+	if out, isErr := call(t, cs, "schema", map[string]any{"op": "add-field", "spec": map[string]any{"name": "n", "type": "int"}, "default": 3}); isErr {
+		t.Fatal(out)
+	}
+	got, _ = os.ReadFile(f)
+	if !strings.Contains(string(got), "%field resp list ref\n  record: pessoas.arec\n  file: notas/{}.md\n%field n int\n") || !strings.Contains(string(got), "n: 3\n") {
+		t.Fatalf("%s", got)
 	}
 }

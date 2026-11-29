@@ -21,7 +21,8 @@ import (
 const instructions = `agentrec gives you structured data stored in .arec files. Do not read or edit the file directly: use these tools.
 Start with describe to learn the record types, fields and allowed values.
 Use count for "how many" questions and query with conditions to find records; do not count or filter rows yourself.
-Writes are validated against the schema; if a write is rejected nothing is changed and the error says how to fix it.`
+Writes are validated against the schema; if a write is rejected nothing is changed and the error says how to fix it.
+To create a file or change its schema (fields, types, docs, %sort, derived fields), use the schema tool; never edit the header by hand.`
 
 // Inputs. Optional fields use omitempty so the inferred JSON schema does not
 // mark them as required. Descriptions are short on purpose: tool schemas are
@@ -90,6 +91,56 @@ type deleteIn struct {
 	Expect  *int         `json:"expect,omitempty" jsonschema:"number of records that must be deleted; otherwise nothing is deleted (conflict)"`
 }
 
+type schemaIn struct {
+	File     string            `json:"file,omitempty" jsonschema:"data file (when several)"`
+	Op       string            `json:"op" jsonschema:"the schema operation"`
+	Field    string            `json:"field,omitempty" jsonschema:"the field (add-field: or spec.name)"`
+	To       string            `json:"to,omitempty" jsonschema:"rename-field: new name"`
+	Type     string            `json:"type,omitempty" jsonschema:"set-type: new type; derive: type of a field not declared yet"`
+	Spec     *ops.FieldSpec    `json:"spec,omitempty" jsonschema:"add-field: the field; set-type: values/record/file/broken/auto for the new type"`
+	After    string            `json:"after,omitempty" jsonschema:"add-field: declare right after this field"`
+	Default  any               `json:"default,omitempty" jsonschema:"add-field: value for the records without the field"`
+	Docs     map[string]string `json:"docs,omitempty" jsonschema:"set-doc: target (field, field.value of an enum, or %type) to text; empty text removes"`
+	Sort     []string          `json:"sort,omitempty" jsonschema:"set-sort, init: fields, -field for descending; empty removes %sort"`
+	Source   string            `json:"source,omitempty" jsonschema:"derive: source field"`
+	Regex    string            `json:"regex,omitempty" jsonschema:"derive: regex; the first group is the value"`
+	TypeName string            `json:"type_name,omitempty" jsonschema:"init: record type name (default: file name)"`
+	Doc      string            `json:"doc,omitempty" jsonschema:"init: documentation of the type"`
+	Key      string            `json:"key,omitempty" jsonschema:"init: key field"`
+	Fields   []ops.FieldSpec   `json:"fields,omitempty" jsonschema:"init: the fields"`
+	DryRun   bool              `json:"dry_run,omitempty" jsonschema:"check and show the result without writing"`
+}
+
+const schemaDesc = `Create the file or change its schema; all or nothing, only the changed directives are rewritten, provenance is kept. Parameters per op:
+init: type_name, doc, key, sort, fields (the file must not exist)
+add-field: spec {name, type, required, unique, doc, values, record, file, broken, derive, role, auto}, after, default
+drop-field: field (removed from the schema and every record)
+rename-field: field, to
+set-type: field, type, spec (properties the new type needs)
+set-doc: docs
+set-sort: sort
+derive: field, source, regex, type (stored values must equal the computed ones; they are removed)`
+
+// fieldSpecSchema lets values items be "value" or {value, doc}, and record
+// and file be a text or an array (ops.EnumSpec, ops.StringList).
+func fieldSpecSchema(sc *jsonschema.Schema) {
+	if sc == nil {
+		return
+	}
+	if v := sc.Properties["values"]; v != nil {
+		v.Type, v.Types = "array", nil
+		if v.Items != nil {
+			v.Items.Type, v.Items.Types = "", []string{"string", "object"}
+		}
+	}
+	for _, k := range []string{"record", "file"} {
+		if p := sc.Properties[k]; p != nil {
+			p.Type, p.Types = "", []string{"string", "array"}
+			p.Items = &jsonschema.Schema{Type: "string"}
+		}
+	}
+}
+
 // inputSchema infers the schema of T, restricts condition operators to an
 // enum and drops the file parameter when only one file is served.
 func inputSchema[T any](single bool) *jsonschema.Schema {
@@ -104,6 +155,17 @@ func inputSchema[T any](single bool) *jsonschema.Schema {
 		if slices.Contains(p.Types, "array") { // []T is inferred as ["null","array"]; models only need "array"
 			p.Type, p.Types = "array", nil
 		} // *int stays ["null","integer"]: models sometimes send null for optional parameters
+		switch name {
+		case "op":
+			p.Enum = make([]any, len(ops.SchemaOps))
+			for i, o := range ops.SchemaOps {
+				p.Enum[i] = o
+			}
+		case "spec":
+			fieldSpecSchema(p)
+		case "fields":
+			fieldSpecSchema(p.Items)
+		}
 		if name == "include" && p.Items != nil {
 			p.Items.Enum = []any{"expired", "superseded"}
 		}
@@ -273,6 +335,27 @@ func NewServer(files []string, version string) *sdk.Server {
 	sdk.AddTool(srv, &sdk.Tool{Name: "validate", InputSchema: inputSchema[describeIn](single), Description: "Check the file against its schema; lists problems with line numbers."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in describeIn) (*sdk.CallToolResult, any, error) {
 			return s.result(s.read(in.File, func(d *arec.Document, env ops.Env) (string, error) { rep, _ := ops.Validate(d, env); return rep, nil }))
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "schema", InputSchema: inputSchema[schemaIn](single), Description: schemaDesc},
+		func(ctx context.Context, req *sdk.CallToolRequest, in schemaIn) (*sdk.CallToolResult, any, error) {
+			r := ops.SchemaRequest{Op: in.Op, DryRun: in.DryRun, Field: in.Field, To: in.To, Type: in.Type, Spec: in.Spec,
+				After: in.After, Default: in.Default, Sort: in.Sort, Source: in.Source, Regex: in.Regex,
+				TypeName: in.TypeName, Doc: in.Doc, Key: in.Key, Fields: in.Fields}
+			keys := make([]string, 0, len(in.Docs))
+			for k := range in.Docs {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				r.Docs = append(r.Docs, ops.DocSet{Target: k, Text: in.Docs[k]})
+			}
+			path, err := s.file(in.File)
+			if err != nil {
+				return s.result("", err)
+			}
+			opts := store.Options{DryRun: in.DryRun, CreateOnly: in.Op == "init"}
+			env := ops.Env{Path: path, Load: store.Read}
+			return s.result(store.Write(path, false, opts, func(d *arec.Document) (string, error) { return ops.Schema(d, r, env) }))
 		})
 	return srv
 }

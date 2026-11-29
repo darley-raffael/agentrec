@@ -347,7 +347,7 @@ func newRoot() *cobra.Command {
 		Run: func(cmd *cobra.Command, _ []string) { fmt.Fprintln(cmd.OutOrStdout(), "agentrec", Version) },
 	}
 
-	root.AddCommand(describe, query, count, aggregate, insert, update, upsert, del, validate, importCommand(), upgradeCommand(), mcpCmd, version)
+	root.AddCommand(describe, query, count, aggregate, insert, update, upsert, del, validate, schemaCommand(), importCommand(), upgradeCommand(), mcpCmd, version)
 	return root
 }
 
