@@ -6,6 +6,11 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+### Corrigido
+
+- `agentrec import` de um recfile descartava os comentários do topo do arquivo e os de dentro
+  do descritor; agora eles vão para o cabeçalho do `.arec`.
+
 ## [0.4.0] - 2026-11-29
 
 Formato próprio: o agentrec deixa de ser superset do GNU recfile. **Mudança incompatível:**
