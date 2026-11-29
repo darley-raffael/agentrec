@@ -5,8 +5,8 @@
 
 ## Onde parei
 
-- Última tarefa concluída: 16.
-- Próxima ação: tarefa 17 (doc viva).
+- Última tarefa concluída: 17.
+- Próxima ação: tarefa 18 (revisão, rastreabilidade, arquivamento).
 - Em aberto: CA-17 não atendido à risca (ver tarefa 15), decisão do usuário.
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
@@ -144,11 +144,14 @@
 
 ### Etapa 7: fechamento (commit 7)
 
-- [ ] 17. Doc viva: reescrever `formato.md` e `recursos-de-agente.md`, ajustar `operacoes.md`,
+- [x] 17. Doc viva: reescrever `formato.md` e `recursos-de-agente.md`, ajustar `operacoes.md`,
   `index.md`, `desenvolvimento.md` e o README (exemplos `.arec`, sem `-t`, guia de migração com o
   `import`). CHANGELOG 0.4.0 com a mudança incompatível em destaque.
   - Verificação: `grep -rn "%agentrec_\|recfix\|GNU" docs/agentrec/*.md README.md` só encontra
     menções históricas ou de migração.
+  - Resultado: `formato.md` e `recursos-de-agente.md` reescritos; `operacoes.md` com a seção
+    "Importar" (migração de `.rec`); README com exemplo e "Vindo da 0.3"; CHANGELOG 0.4.0. Os
+    exemplos do README e do `formato.md` passam no `validate`.
 - [ ] 18. Revisão contra a spec por subagente sem contexto, correções, tabela de rastreabilidade
   na spec e arquivamento em `specs/arquivadas/2026-11-formato-proprio/`.
   - Verificação: cada RN e cada CA tem teste ou justificativa na tabela.

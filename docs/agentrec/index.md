@@ -1,13 +1,15 @@
 ---
 title: agentrec
-description: Armazenamento em recfile e ferramentas (CLI e MCP) para agentes de IA.
+description: Armazenamento em arquivos .arec e ferramentas (CLI e MCP) para agentes de IA.
 ---
 
 # agentrec
 
-O agentrec guarda dados estruturados de agentes de IA em arquivos de texto compatíveis com o
-[GNU recutils](https://www.gnu.org/software/recutils/), legíveis por humanos e versionáveis no
-git. O agente não lê nem edita o arquivo diretamente: ele usa operações (`describe`, `query`,
+O agentrec guarda dados estruturados de agentes de IA em arquivos de texto `.arec`, legíveis por
+humanos e versionáveis no git: um tipo de registro por arquivo, o esquema no topo e um registro
+por bloco. O formato se inspira no recfile do
+[GNU recutils](https://www.gnu.org/software/recutils/), mas não é compatível com ele desde a
+0.4. O agente não lê nem edita o arquivo diretamente: ele usa operações (`describe`, `query`,
 `count`, `aggregate`, `insert`, `update`, `upsert`, `delete`, `validate`), pela linha de comando ou por um servidor MCP.
 
 Usos típicos: memória de agentes (fatos, decisões, preferências), tarefas e specs, glossários e
@@ -29,9 +31,10 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
 
 ## Páginas
 
-- [Formato](formato.md): o arquivo, os descritores e o que o agentrec aplica.
+- [Formato](formato.md): o arquivo, o esquema, os tipos e o que o agentrec valida.
 - [Operações](operacoes.md): CLI, servidor MCP, filtros e saída compacta (recview).
-- [Recursos para agentes](recursos-de-agente.md): proveniência, expiração e substituição.
+- [Recursos para agentes](recursos-de-agente.md): proveniência, expiração, substituição e
+  referências entre arquivos.
 - [Desenvolvimento](desenvolvimento.md): testes, benchmark e release.
 
 ## Histórico
@@ -54,5 +57,7 @@ Os detalhes estão em [`benchmark/results`](../../benchmark/results/) e no anexo
   [`specs/arquivadas/2026-11-import-e-upgrade`](specs/arquivadas/2026-11-import-e-upgrade/import-e-upgrade.spec.md).
 - `%sort` inválido (#12):
   [`specs/arquivadas/2026-11-sort-invalido`](specs/arquivadas/2026-11-sort-invalido/sort-invalido.spec.md).
+- Formato próprio `.arec`, no lugar do superset de recfile (0.4):
+  [`specs/arquivadas/2026-11-formato-proprio`](specs/arquivadas/2026-11-formato-proprio/formato-proprio.spec.md).
   Mudanças futuras de regra começam como uma spec nova em `specs/` e atualizam estas páginas ao
   serem fechadas.

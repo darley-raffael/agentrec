@@ -10,12 +10,14 @@ description: Estrutura do código, testes, benchmark e release.
 | Pacote | Responsabilidade |
 |---|---|
 | `cmd/agentrec` | Ponto de entrada. |
-| `internal/rec` | Parser sem perdas e escrita canônica. |
-| `internal/schema` | Descritores, tipos e validação. |
+| `internal/arec` | Parser sem perdas do `.arec` e escrita canônica. Não conhece o esquema. |
+| `internal/schema` | Cabeçalho (`%field` e propriedades), tipos e validação. |
 | `internal/query` | Condições, filtro e ordenação. |
 | `internal/agent` | Proveniência, expiração e substituição. |
 | `internal/ops` | As 9 operações. Escritas trabalham numa cópia e só a aproveitam se não surgir erro novo. |
-| `internal/render` | Saídas recview, rec e json. |
+| `internal/render` | Saídas recview, rec, json, table e md. |
+| `internal/importer` | `agentrec import`: CSV, JSON, JSONL e recfile para `.arec`. |
+| `internal/legacy` | Leitor do recfile do agentrec 0.3 (parser e descritores), usado só pelo import. |
 | `internal/store` | Leitura, trava, verificação de conflito e gravação atômica. |
 | `internal/cli` | CLI (Cobra). |
 | `internal/mcp` | Servidor MCP (go-sdk oficial, stdio). |
@@ -24,15 +26,14 @@ description: Estrutura do código, testes, benchmark e release.
 
 ```sh
 go test ./...                                                     # tudo
-go test ./internal/rec -run '^$' -fuzz FuzzRoundTrip -fuzztime 60s  # fuzzing do parser
+go test ./internal/arec -run '^$' -fuzz FuzzRoundTrip -fuzztime 60s # fuzzing do parser
+go test ./internal/arec -run '^$' -fuzz FuzzValue -fuzztime 60s     # valores que voltam iguais
 go test ./internal/ops -run '^$' -bench 10k -benchmem             # desempenho com 10 mil registros
 AGENTREC_BIN=dist/.../agentrec go test ./internal/cli             # testes de ponta a ponta com um binário pronto
 ```
 
-Com o GNU recutils instalado (`apt install recutils` ou `brew install recutils`), os testes de
-compatibilidade baixam a suíte de exemplos do GNU 1.9 e comparam o resultado com o `recfix` e o
-`recsel`. Os arquivos são GPL e por isso não ficam no repositório. Sem `recfix` ou sem rede,
-esses testes são pulados.
+Desde a 0.4 não há testes contra o GNU recutils: o formato é próprio. Os `.rec` em
+`testdata/rec/` servem só de entrada para o `import`.
 
 ## Benchmark com LLMs
 
@@ -42,6 +43,7 @@ servidor MCP real:
 ```sh
 cd benchmark
 uv run python -m bench.run_phase0                    # tokens e diffs, offline
+uv run python -m bench.run_arec [arquivos...]        # .arec contra .rec (tokens e diffs)
 uv run python -m bench.run_phase1 --estimate         # custo antes de rodar
 uv run python -m bench.run_phase2 --backend mcp      # agentrec MCP (precisa de OPENAI_API_KEY)
 ```

@@ -6,6 +6,42 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+## [0.4.0] - 2026-11-29
+
+Formato próprio: o agentrec deixa de ser superset do GNU recfile. **Mudança incompatível:**
+arquivos `.rec` precisam ser convertidos uma vez com `agentrec import ARQ.rec -o ARQ.arec`.
+
+### Mudado
+
+- Arquivos `.arec` no lugar de `.rec`: a primeira linha é `%agentrec 1`, cada arquivo tem um tipo
+  de registro e o esquema fica no topo, agrupado por campo (`%field nome tipo [required]
+  [unique]`, com propriedades indentadas como `doc`, `values`, `record`, `file`, `broken`,
+  `derive`, `role` e `auto`). Os descritores `%rec`, `%type:`, `%mandatory`, `%allowed` e
+  `%agentrec_*` não existem mais.
+- Listas são declaradas no tipo (`list T`) e gravadas sempre em bloco (`  - item`); texto
+  multilinha usa bloco `|`.
+- Proveniência em linhas `@created`/`@updated` no fim do registro, no lugar dos quatro campos
+  `Created_by`...; nas consultas, `@created`, `@created_by`, `@updated` e `@updated_by`.
+- Só campos declarados são aceitos (um arquivo sem `%field` aceita qualquer campo).
+- Tipos: `text`, `line`, `int`, `decimal`, `bool`, `date`, `datetime`, `email`, `uuid`, `enum` e
+  `ref`. Saem `real` (agora `decimal`), `range`, `size`, `field`, `regexp`, inteiro hexadecimal,
+  booleanos `yes`/`no` e datas fora de ISO; um valor fora do tipo é sempre erro.
+- `-t`/`--type` sai da CLI e o parâmetro `type` sai do MCP: cada arquivo tem um tipo.
+- `%agentrec_nested` foi removido: o JSON devolve os campos achatados (`Pai_filho`).
+- O CI não instala mais o GNU recutils.
+
+### Adicionado
+
+- `agentrec import` lê recfile (`.rec` do agentrec 0.3 ou do GNU) e converte esquema,
+  proveniência e listas, avisando o que não tem equivalente. CSV e JSON também gravam `.arec`.
+- Referências com vários destinos e para arquivos no disco: `record: x.arec` e `file:
+  pasta/{}.md`, com `broken: warn` para o campo todo (#14, #15).
+- Vírgula decimal na entrada de campos `decimal` e nas condições de um valor só (#16).
+- `%sort -campo` (descendente) e vários campos no `%sort`.
+- Valores de `enum` com letras de qualquer alfabeto, normalizados para NFC.
+- Erros de sintaxe não impedem a leitura: o `validate` lista todos, com a linha.
+
+
 ## [0.3.2] - 2026-11-28
 
 ### Adicionado
@@ -107,7 +143,8 @@ Primeira versão.
 - Trava de arquivo e gravação atômica; códigos de saída para erro de uso, conflito e erro interno.
 - Binários para linux, macOS e windows (amd64 e arm64).
 
-[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.3.2...HEAD
+[Não lançado]: https://github.com/darley-raffael/agentrec/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/darley-raffael/agentrec/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/darley-raffael/agentrec/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/darley-raffael/agentrec/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/darley-raffael/agentrec/compare/v0.2.0...v0.3.0

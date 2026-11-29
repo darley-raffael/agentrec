@@ -1,142 +1,230 @@
 ---
 title: Formato
-description: Como o agentrec lê, valida e grava recfiles.
+description: Como é um arquivo .arec, o esquema e o que o agentrec valida.
 ---
 
 # Formato
 
-## Compatibilidade com o GNU recutils
+Um arquivo `.arec` é texto UTF-8 com um tipo de registro: o esquema no topo e os registros
+embaixo, separados por linha em branco. Ele se inspira no recfile do GNU (`campo: valor`, um
+registro por bloco), mas não é compatível com ele. Para converter um `.rec`, use
+`agentrec import` (ver [Operações](operacoes.md#importar)).
 
-- O agentrec lê qualquer recfile válido. Isso inclui vários tipos de registro, comentários
-  (`#`), continuação de linha com `+ ` ou com `\` no fim da linha, e todos os descritores `%`.
-- Todo arquivo gravado pelo agentrec continua válido para o `recfix`. Os testes verificam isso
-  com a suíte de exemplos do próprio GNU recutils.
-- No valor de um campo, o agentrec descarta só **um** espaço ou tab depois de `:`, como faz o
-  GNU (`A:   x` tem valor `"  x"`).
-- O conteúdo é UTF-8. Finais de linha LF e CRLF são aceitos e preservados; arquivos novos usam
-  LF.
+```
+%agentrec 1
+# Antes de pauta/roteiro: agentrec query aprendizados.arec -w "status = testada-falhou"
+%type Aprendizado
+  doc: o que funciona e o que não funciona nos canais
+%key chave
+%sort -data
+
+%field chave line
+%field data date required
+%field status enum required
+  values:
+    hipotese: não testada ou em teste
+    regra: confirmada várias vezes
+    descartada
+%field licao text required
+%field testes list ref
+  record: leituras.arec
+  broken: warn
+  doc: leituras que provam a lição
+%field origem ref
+  record: canais.arec
+  file: ../estudos/{}.md
+  broken: warn
+
+chave: camera-parada-rampa
+data: 2026-11-24
+status: regra
+licao: Câmera parada no meio = curva em rampa
+testes:
+  - C004@44h
+  - C002@48h
+@created: 2026-11-24T10:00:00-03:00 agent:canal
+
+chave: capa-contradicao
+data: 2026-11-25
+status: hipotese
+licao: |
+  Capa com contradição visível segura o clique,
+  mas só quando o título não repete a contradição.
+origem: ricks
+@created: 2026-11-25T09:12:00-03:00 agent:canal
+@updated: 2026-11-28T18:13:00-03:00 agent:revisao
+```
+
+## Arquivo
+
+- A primeira linha que não é comentário é `%agentrec 1`, a versão do formato. Um arquivo sem
+  ela, ou com versão maior que a suportada, é recusado com a explicação.
+- Um arquivo guarda **um tipo**. O nome vem de `%type`; sem ele, é o nome do arquivo sem a
+  extensão (`tarefas.arec` → `tarefas`).
+- Linhas que começam com `#` são comentários, em qualquer lugar, e são preservadas. Não há
+  comentário no fim de uma linha com conteúdo: ali o `#` faz parte do valor.
+- Finais de linha LF e CRLF são aceitos e preservados; arquivos novos usam LF.
+- O agentrec só lê e grava `.arec`. Um `.rec` é recusado, e a mensagem mostra o `import`.
+
+## Registros
+
+| Forma | Exemplo | Valor |
+|---|---|---|
+| Valor numa linha | `nome: valor` | o texto depois de `: ` (exatamente um espaço; os outros espaços fazem parte do valor) |
+| Vazio | `nome:` | texto vazio, diferente de campo ausente |
+| Texto em bloco | `nome: \|` e linhas com 2 espaços de indentação | as linhas sem a indentação, unidas por quebra de linha |
+| Lista | `nome:` e linhas `  - item` | um item por linha |
+| Proveniência | `@created: <data e hora> <ator>` | ver [Recursos para agentes](recursos-de-agente.md#proveniência) |
+
+- Um campo aparece no máximo uma vez por registro. As linhas `@` ficam no fim do registro.
+- A indentação é de dois espaços; tab na indentação é erro de sintaxe.
+- Num bloco `|`, uma linha em branco faz parte do texto se a próxima linha com conteúdo estiver
+  indentada; senão, ela encerra o bloco (e o registro). A linha em branco não precisa de
+  espaços.
+- O agentrec lê o arquivo sem depender do esquema. Erros de sintaxe (linha indentada solta,
+  campo repetido, linha `@` fora do lugar) não impedem a leitura: o `validate` aponta cada um com
+  a linha.
+- Nomes de campo seguem `[a-zA-Z][a-zA-Z0-9_]*` (sem acento nem hífen). Os valores aceitam
+  qualquer UTF-8.
 
 ## Preservação do que não mudou
 
-Uma escrita altera só os registros afetados. Registros não tocados, comentários, ordem e
-formatação feita à mão ficam idênticos, byte a byte. Registros novos ou alterados são escritos
-na **forma canônica**:
+Uma escrita altera só os registros afetados. O cabeçalho, os comentários, a ordem e a formatação
+feita à mão nos outros registros ficam idênticos, byte a byte. Registros novos ou alterados são
+gravados na **forma canônica**:
 
-- um campo por linha;
-- os campos existentes mantêm a posição; campos novos entram antes dos de proveniência;
-- texto multilinha usa `+ ` a partir da segunda linha;
-- campos repetidos (listas) ficam em linhas consecutivas;
-- registros novos entram depois do último registro do mesmo tipo.
+- campos na ordem das declarações (um campo novo num registro existente entra depois do último
+  campo declarado antes dele; os que já estavam não se movem);
+- texto multilinha (e o valor `|`) em bloco `|`; espaços nas pontas de um valor de uma linha
+  são preservados na própria linha;
+- listas sempre em bloco, mesmo com um item;
+- proveniência por último.
 
-## Esquema e validação
+Um texto multilinha que termina com linha vazia é recusado na escrita, porque a linha final não
+sobreviveria à leitura. Uma quebra de linha no fim do valor é descartada.
 
-O esquema vem dos descritores do próprio arquivo. Toda escrita é validada **antes** de ser
-gravada: se qualquer registro resultante violar o esquema, nada é gravado, e a mensagem diz
-qual registro, qual campo e qual regra, e como corrigir. Erros que já existiam em registros
-não tocados (por exemplo, editados à mão) não bloqueiam escritas em outros registros; o
-`validate` os aponta com a linha do campo.
+## Esquema
 
-| Descritor | O que o agentrec faz |
+O cabeçalho tem diretivas que começam com `%`. Cada uma pode ter **propriedades** em linhas
+indentadas logo abaixo (`nome: valor`).
+
+| Diretiva | O que faz |
 |---|---|
-| `%rec` | Nome do tipo. Registros antes de qualquer `%rec` formam o tipo `(untyped records)`. |
-| `%key` | Campo-chave: obrigatório, único entre registros, no máximo uma vez por registro. Em chave de tipo `int`, `real` ou `range`, a comparação é pelo valor numérico: `01` e `1` são a mesma chave. |
-| `%mandatory` | Campos obrigatórios. |
-| `%prohibit` | Campos proibidos. |
-| `%allowed` | Lista dos **campos** permitidos no tipo (não de valores). |
-| `%unique` | O campo aparece no máximo uma vez por registro. |
-| `%singular` | O valor não pode se repetir entre registros. |
-| `%size` | Quantidade de registros (`%size: <= 100`). |
-| `%type`, `%typedef` | Tipos: `int`, `real`, `range`, `bool`, `date`, `enum`, `line`, `size`, `regexp`, `email`, `uuid`, `field` e `rec` (referência a outro tipo; a chave precisa existir). |
-| `%auto` | `insert` gera o valor quando ele não é informado: maior inteiro + 1, UUID v4 ou data atual, conforme o tipo. |
-| `%sort` | Ordem padrão dos resultados de `query`, sempre ascendente (como no GNU). O arquivo **não** é reordenado. Um valor que não é nome de campo (`-data`) é erro no `validate` e é ignorado pelo `query`; para ordem descendente, use `--sort -data` na consulta. Campo inexistente é aviso. |
-| `%doc` | Descrição do tipo, mostrada no `describe`. |
-| `%constraint`, `%confidential` | Preservados, mas não aplicados (aparecem como "not enforced" no `describe`). |
-| `%agentrec_list` | Declara que um campo é lista; com separador, grava a lista numa linha só (ver abaixo). |
-| `%agentrec_type` | Tipo dos itens de uma lista numa linha, com a sintaxe de `%type` (ver abaixo). |
-| `%agentrec_nested` | Agrupa campos `Prefixo_x` num objeto na saída JSON (ver abaixo). |
-| `%agentrec_derive` | Campo virtual calculado por regex a partir de outro campo (ver abaixo). |
-| `%agentrec_doc` | Documenta um campo (`%agentrec_doc: Status situação do teste`) ou um valor de `enum` (`%agentrec_doc: Status.regra confirmada várias vezes`); o `describe` mostra. |
-| `%agentrec_ref` | Referência à chave de um tipo em outro arquivo (ver [Recursos para agentes](recursos-de-agente.md#referências-entre-arquivos)). |
-| `%agentrec_*` | Recursos para agentes (ver [Recursos para agentes](recursos-de-agente.md)). |
+| `%agentrec 1` | Versão do formato. Obrigatória, a primeira. |
+| `%type Nome` | Nome do tipo. Propriedade: `doc`. |
+| `%key campo` | Chave: obrigatória e única entre os registros. Chave numérica compara pelo valor (`01` = `1`). |
+| `%sort campo -outro` | Ordem padrão do `query`; `-` para descendente. O arquivo não é reordenado. Campo inexistente é aviso. |
+| `%field nome tipo [required] [unique]` | Declara um campo. `required`: obrigatório; `unique`: o valor não se repete entre registros. |
 
-Diferenças assumidas em relação ao GNU:
+Diretivas e campos repetidos, e diretivas depois do primeiro registro, são erros de esquema. Um
+arquivo **sem nenhum `%field`** aceita qualquer campo, como texto: serve para começar rápido.
+Com pelo menos um `%field`, só os campos declarados são aceitos, nas escritas e no `validate`.
+Os campos `@` não são declarados.
 
-- **Datas:** o agentrec entende ISO 8601/RFC 3339. Datas em outros formatos aceitos pelo GNU
-  geram aviso ("not checked"), não erro, e não entram em comparações `gt`/`lt`.
-- **Regex:** usa RE2 (o pacote `regexp` do Go). Padrões que o RE2 não suporta, como
-  referências para trás, geram aviso.
-- **Validação mais estrita:** o agentrec valida referências `rec`, que o `recfix` não confere.
-  Um arquivo válido para o agentrec continua válido para o GNU.
+### Tipos
 
-## Campos desconhecidos
+| Tipo | Aceita |
+|---|---|
+| `text` | qualquer texto, inclusive multilinha |
+| `line` | texto sem quebra de linha |
+| `int` | inteiro decimal, com sinal opcional |
+| `decimal` | número com ponto (`72.6`); na entrada, aceita vírgula (`72,6`) e grava ponto |
+| `bool` | `true` ou `false` (na entrada, `1` e `0` também) |
+| `date` | `AAAA-MM-DD` |
+| `datetime` | data e hora com fuso (RFC 3339): `2026-12-31T23:59:00-03:00` |
+| `email`, `uuid` | o formato correspondente |
+| `enum` | um dos valores de `values` |
+| `ref` | referência a um registro de outro arquivo ou a um arquivo no disco |
+| `list T` | lista de itens do tipo `T` (qualquer tipo, exceto `text` e `list`: um item tem uma linha) |
 
-Num tipo **com** descritor e com registros, uma escrita só pode usar campos que aparecem nos
-descritores ou nos dados; um campo novo precisa ser declarado primeiro no `%rec`, por exemplo
-com `%type` ou `%allowed`. Isso evita erros de digitação do agente. Arquivos sem descritor, e
-tipos recém-declarados ainda sem registros, aceitam qualquer campo.
+Um valor fora do tipo é erro, nunca aviso.
+
+- A vírgula decimal vale nas escritas de campos `decimal` (não em listas, onde a vírgula separa
+  itens) e nas condições de um valor só (`-w 'ficaram > 72,5'`). Em `in`/`nin`, a vírgula sempre
+  separa valores; use ponto.
+- Valores de `enum` aceitam letras de qualquer alfabeto, dígitos, `-` e `_`. São normalizados
+  para NFC: `interação` digitado com acento combinante casa com o mesmo valor.
+
+### Propriedades de um campo
+
+| Propriedade | Para | O que faz |
+|---|---|---|
+| `doc: texto` | qualquer campo | Documenta o campo; o `describe` mostra. |
+| `values:` | `enum` | Um valor por linha, `valor` ou `valor: documentação`. |
+| `record: arquivo.arec` | `ref` | O valor é a chave de um registro nesse arquivo. |
+| `file: padrão` | `ref` | O valor aponta para um arquivo no disco; `{}` no padrão é trocado pelo valor. |
+| `broken: warn` | `ref` | Referência quebrada vira aviso, e não erro (`broken: error` é o padrão). |
+| `derive: origem regex` | qualquer tipo | Campo calculado, nunca gravado (ver abaixo). |
+| `role: expires` / `role: supersedes` | `datetime` / `ref` | Papel especial (ver [Recursos para agentes](recursos-de-agente.md)). |
+| `auto:` | `int`, `uuid`, `date`, `datetime` | O `insert` gera o valor quando ele não vem: maior inteiro + 1, UUID v4 ou o momento atual. |
+
+Propriedade desconhecida, ou que não cabe no tipo (`values` num `int`), é erro de esquema.
 
 ## Listas
 
-Por padrão, uma lista é um campo repetido, uma linha por item. O descritor `%agentrec_list`
-declara a lista no esquema:
+Uma lista é declarada no tipo (`%field testes list ref`) e é sempre gravada em bloco:
 
-```rec
-%rec: Fato
-%agentrec_list: Fontes
-%agentrec_list: Tags ,
-
-Id: f1
-Fontes: reunião de 12/11
-Tags: infra, dados, decisão
+```
+testes:
+  - C004@44h
+  - C002@48h
 ```
 
-- `%agentrec_list: Fontes` (sem separador): continua um item por linha, mas o JSON sempre devolve
-  array, mesmo com um item só, e o `describe` mostra o campo como lista.
-- `%agentrec_list: Tags ,` (com separador): a lista é gravada numa linha só. Filtros, tipos e
-  `enum` (por item), `append`, `aggregate` e `expand` veem os itens. `Tags:` vazio é uma lista
-  vazia (`[]` no JSON, casa com `present`), diferente de campo ausente.
-- Um valor com o separador vira vários itens: `-s Tags=infra,dados` equivale a repetir o `-s`
-  (no MCP, `"Tags": "infra,dados"` também). Linhas repetidas à mão são lidas juntas e viram uma
-  linha só na próxima escrita do campo; registros não alterados não são reformatados.
-- Para o GNU recutils, a lista numa linha é um texto comum. Por isso o tipo dos itens não vai em
-  `%type` (o GNU conferiria a linha inteira e recusaria o arquivo), e sim em
-  `%agentrec_type: Tags enum infra dados decisão`, que só o agentrec lê. Um `%type` diferente de
-  `line` numa lista numa linha é erro de esquema.
-- Com separador de vários caracteres (`%agentrec_list: Notas ::`), um item que começa ou termina
-  com parte do separador é recusado. Itens vazios não são gravados.
+- Com zero ou um item continua sendo lista: no `json`, sempre array. Lista vazia e campo
+  ausente são a mesma coisa (a lista vazia não é gravada).
+- Na entrada, `-s testes=C1,C2` (e o mesmo valor como texto no MCP) é dividido pela vírgula, e
+  itens vazios são descartados. Para um item com vírgula, use `--json` ou um array no MCP.
+- Um campo de lista escrito à mão numa linha só (`testes: C1`) é lido como um item e regravado
+  em bloco na próxima escrita do registro. Um campo que não é lista escrito em bloco é erro.
+- Filtros, `enum`, `append`, `aggregate`, `--nearest --per` e `expand` tratam os itens um a um.
+
+## Referências
+
+```
+%field origem ref
+  record: canais.arec
+  file: ../estudos/{}.md
+  broken: warn
+```
+
+- `record:` aponta para a chave de outro `.arec` (ou do próprio arquivo). `file:` aponta para um
+  arquivo no disco, com `{}` no lugar do valor. Os caminhos são relativos ao arquivo que declara
+  (como um link Markdown); caminho absoluto também vale, e espaços funcionam.
+- Com vários destinos, o valor é válido se casar com algum deles.
+- Num destino `file:`, o valor pode ter subpastas (`analises/x.md`), mas não pode ser absoluto
+  nem ter o segmento `..`: o padrão decide de que pasta o arquivo vem.
+- `validate` e toda escrita conferem cada valor (cada item, numa lista). Se o arquivo de um
+  `record:` não pode ser lido, ou não tem `%key`, o resultado é um aviso ("not checked"), não
+  erro. Sem contexto de arquivo, as referências também ficam "not checked".
+- `query --expand campo` traz os registros referenciados (ver
+  [Recursos para agentes](recursos-de-agente.md#referências-entre-arquivos)). Destinos `file:`
+  não são expandidos.
 
 ## Campos derivados
 
-Chaves compostas, como `C007@24h`, costumam carregar informação que se quer filtrar ou agrupar.
-Em vez de repetir `Item: C007` em todo registro, declare um campo derivado:
+Chaves compostas, como `C007@24h`, carregam informação que se quer filtrar ou agrupar. Em vez
+de repetir `video: C007` em todo registro, declare um campo derivado:
 
-```rec
-%rec: Leitura
-%key: Id
-%agentrec_derive: Item Id ^([^@]+)@
-%agentrec_derive: Horas Id @(\d+)h
-%agentrec_type: Horas int
+```
+%field chave line
+%field video line
+  derive: chave ^([^@]+)@
+%field horas int
+  derive: chave @(\d+)h
 ```
 
-- O valor é o primeiro grupo de captura da regex (RE2) aplicada ao campo de origem, ou o trecho
-  casado quando não há grupo. Sem casamento, o campo fica ausente no registro.
+- O valor é o primeiro grupo de captura da regex (RE2) aplicada à origem, ou o trecho casado sem
+  grupo. Sem casamento, o campo fica ausente no registro. O tipo declarado vale para o valor
+  calculado (um valor fora dele é aviso).
 - Vale em `-w`, `-f`, `--sort`, `aggregate --group-by` e `--nearest`/`--per`, e aparece no
-  `describe`. Só sai no resultado quando é projetado (`-f Id,Item`).
-- O tipo pode ser declarado com `%agentrec_type`; sem isso, é inferido dos valores.
-- O campo nunca é gravado: escrever nele é recusado e um registro que o tenha gravado é erro no
-  `validate`. Para migrar um arquivo que já tinha o campo gravado, remova-o com
-  `update -w 'Item present' --unset Item`.
+  `describe`. Só sai no resultado quando é projetado (`-f chave,video`).
+- Nunca é gravado: escrever nele é recusado, e um registro que o tenha gravado é erro no
+  `validate` (remova com `update --unset video`). Um derivado não pode ser `required`, nem a
+  chave, nem fazer parte de um ciclo.
 
 ## Dados aninhados
 
 O formato é plano. Objetos aninhados enviados pelo MCP ou pela CLI (`--json`) são achatados em
-`Pai_filho`, por exemplo `Opcoes.timeout_ms` vira `Opcoes_timeout_ms`.
-
-Com `%agentrec_nested: Opcoes`, a saída `json` reconstrói o objeto: `Opcoes_timeout_ms: 30` sai
-como `"Opcoes": {"timeout_ms": "30"}`. Declarar também `Opcoes_rede` gera objeto dentro de
-objeto. Filtros, `fields`, `sort` e escritas continuam com os nomes achatados
-(`-w 'Opcoes_timeout_ms > 10'`).
-
-Listas são campos repetidos e só guardam valores simples (texto, número, booleano). Uma
-lista dentro de lista, ou uma lista de objetos, é recusada com erro; para isso, use outro tipo
-de registro e uma referência `rec`.
+`Pai_filho` (`Opcoes.timeout_ms` vira `Opcoes_timeout_ms`), e o campo achatado precisa estar
+declarado. A saída `json` devolve os nomes achatados. Listas guardam só valores simples: uma
+lista de listas ou de objetos é recusada; para isso, use outro arquivo e um `ref`.

@@ -1,9 +1,30 @@
 # agentrec
 
-Armazenamento em **recfile** (compatível com o GNU recutils) e ferramentas — **CLI** e
-**servidor MCP** — para agentes de IA guardarem e consultarem memória, tarefas, glossários e
-configuração. O agente nunca edita o arquivo: ele usa operações validadas contra o esquema, e
-humanos continuam podendo editar o arquivo à mão e versioná-lo no git.
+Armazenamento em arquivos de texto **`.arec`** e ferramentas — **CLI** e **servidor MCP** —
+para agentes de IA guardarem e consultarem memória, tarefas, glossários e configuração. O agente
+nunca edita o arquivo: ele usa operações validadas contra o esquema, e humanos continuam podendo
+editar o arquivo à mão e versioná-lo no git.
+
+```
+%agentrec 1
+%type Fato
+%key Id
+
+%field Id line
+%field Texto text required
+%field Confianca enum
+  values:
+    alta
+    baixa
+%field Tags list line
+
+Id: f1
+Texto: Usuário prefere respostas em pt-br
+Confianca: alta
+Tags:
+  - preferencia
+@created: 2026-11-29T10:00:00-03:00 agent:suporte
+```
 
 ## Instalar e atualizar
 
@@ -37,11 +58,18 @@ respostas.
 ## Uso
 
 ```sh
-agentrec describe memoria.rec
-agentrec count memoria.rec -w 'Confidence = high'
-agentrec insert memoria.rec -t Fact -s Id=f1 -s 'Text=Usuário prefere pt-br' --actor agent:eu
-claude mcp add agentrec -- agentrec mcp /caminho/memoria.rec
+agentrec describe memoria.arec
+agentrec count memoria.arec -w 'Confianca = alta'
+agentrec insert memoria.arec -s Id=f2 -s 'Texto=Projeto usa Go' -s Tags=stack --actor agent:eu
+claude mcp add agentrec -- agentrec mcp /caminho/memoria.arec
 ```
+
+### Vindo da 0.3 (arquivos `.rec`)
+
+A partir da 0.4 o agentrec usa o formato próprio `.arec` e não lê mais `.rec`. Converta cada
+arquivo uma vez com `agentrec import memoria.rec -o memoria.arec` (um recfile com vários tipos
+precisa de `--type` para cada um) e revise os avisos que o import mostrar. Depois, aponte o
+servidor MCP para o `.arec`. Detalhes em [operações › importar](docs/agentrec/operacoes.md#importar).
 
 Documentação: [docs/agentrec](docs/agentrec/index.md) —
 [formato](docs/agentrec/formato.md), [operações](docs/agentrec/operacoes.md),

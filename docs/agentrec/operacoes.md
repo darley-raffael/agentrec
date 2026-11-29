@@ -10,7 +10,7 @@ interfaces chamam o mesmo código (`internal/ops`).
 
 | Operação | O que faz |
 |---|---|
-| `describe` | Resume os tipos: campos, tipos, obrigatoriedade, valores permitidos e `%doc`. É curto de propósito (cerca de 170 tokens para 7 campos) para ir no início da sessão do agente. |
+| `describe` | Resume o esquema: campos, tipos, obrigatoriedade, valores permitidos e a documentação (`doc`). É curto de propósito (cerca de 170 tokens para 7 campos) para ir no início da sessão do agente. |
 | `query` | Lista registros que satisfazem as condições, com projeção de campos, ordenação e limite (padrão: 100). |
 | `count` | Só a quantidade de registros. Use em toda pergunta do tipo "quantos". |
 | `aggregate` | `count`, `sum`, `avg`, `min` e `max` sobre os registros filtrados, opcionalmente por grupo (`group_by`). Use para totais, médias e comparações entre grupos. |
@@ -25,11 +25,11 @@ quantidade de registros afetados for outra, nada é gravado e a saída é 2 (con
 trava otimista: `update -w 'Id = x' -w 'Status = hipotese' --set Status=ok --expect 1` falha se o
 registro já não estiver em `hipotese`.
 
-Sem `sort`, o `query` usa o `%sort` do tipo e, sem ele, a ordem do arquivo; o `describe` avisa
-quando o tipo tem campo de data e não tem `%sort`. Quando o arquivo tem mais de um tipo, as
-operações exigem o tipo.
+Sem `sort`, o `query` usa o `%sort` do arquivo e, sem ele, a ordem do arquivo; o `describe`
+avisa quando há campo de data e não há `%sort`. Cada arquivo tem um tipo só, então as operações
+não recebem tipo: a antiga flag `-t` dá erro explicando isso.
 
-`upsert` exige `%key` no tipo e o valor da chave no registro; `%auto` não gera a chave nele. A
+`upsert` exige `%key` e o valor da chave no registro; `auto` não gera a chave nele. A
 chave é procurada também entre registros expirados e substituídos (criar outro com a mesma chave
 violaria `%key`), e a resposta avisa quando o registro alterado estava oculto. Enviar só a chave
 de um registro existente é recusado ("nothing to change").
@@ -40,7 +40,7 @@ As condições combinam com E.
 
 | Operador (MCP) | CLI | Significado |
 |---|---|---|
-| `eq` / `ne` | `=` / `!=` | Igual / diferente, comparando pelo tipo declarado (número como número, data como data). Em listas: contém / não contém o item. |
+| `eq` / `ne` | `=` / `!=` | Igual / diferente, comparando pelo tipo declarado (número como número, data como data, `enum` em NFC). Em listas: contém / não contém o item. |
 | `in` / `nin` | `in` / `nin` | Igual a algum / a nenhum dos valores, com a mesma comparação do `eq`. No MCP, o valor é um array; na CLI, valores separados por vírgula (`\,` para uma vírgula literal). Em listas: contém algum / nenhum dos itens. Registro sem o campo casa com `nin`. |
 | `contains` | `~` ou `has` | Em texto: substring, sem diferenciar maiúsculas. Em listas: o item inteiro. |
 | `word` | `word` | Palavra inteira (`CI` não casa com "exigência"). |
@@ -49,12 +49,15 @@ As condições combinam com E.
 | `missing` / `present` | `missing` / `present` | Campo ausente / presente. |
 
 Um valor fora de um `enum` é recusado já no filtro, com a lista de valores permitidos; em
-`in`/`nin`, cada valor é conferido.
+`in`/`nin`, cada valor é conferido. Num campo `decimal`, os operadores de um valor só aceitam
+vírgula decimal (`ficaram > 72,5`); em `in`/`nin` a vírgula separa valores, então use ponto. A
+proveniência entra como `@created`, `@created_by`, `@updated` e `@updated_by`
+(`-w '@created >= 2026-11-01'`).
 
 ## Mais próximo de um valor
 
 ```sh
-agentrec query leituras.rec --nearest Idade=24 --per Video
+agentrec query leituras.arec --nearest Idade=24 --per Video
 ```
 
 Dos registros que satisfazem as condições, fica só o de `Idade` mais próxima de 24, um por
@@ -62,13 +65,14 @@ combinação de valores dos campos de `--per` (sem `--per`, um registro só). Fu
 numéricos e de data. Registros sem o campo ficam de fora; no empate, fica o primeiro do arquivo.
 Ordenação, `--fields`, `--limit` e `--expand` valem depois da escolha; sem `--sort`, o resultado
 fica na ordem do arquivo. Registros sem o campo de `--per` formam o grupo de valor vazio (como no
-`aggregate`). Declare `%type` no campo alvo: sem ele, um único valor que não é número faz o campo
-ser inferido como texto, e o `--nearest` é recusado. No MCP: `nearest` e `per`.
+`aggregate`). Declare o campo alvo com `%field`: num arquivo sem esquema, um único valor que não
+é número faz o campo ser inferido como texto, e o `--nearest` é recusado. No MCP: `nearest` e
+`per`.
 
 ## Agregações
 
 ```sh
-agentrec aggregate leituras.rec --group-by Canal -m count -m avg:Ficaram --sort '-avg(Ficaram)'
+agentrec aggregate leituras.arec --group-by Canal -m count -m avg:Ficaram --sort '-avg(Ficaram)'
 ```
 
 ```
@@ -98,30 +102,29 @@ f2|Value with \| a bar|
 - Cabeçalho: `Tipo[mostrados/total]{campos}`, ou `Tipo[total]{...}` quando tudo foi mostrado.
 - Uma linha por registro. `|` separa campos e `;` separa valores de uma lista; célula vazia
   significa campo ausente ou vazio.
-- Escapes: `\\`, `\|` e `\n`; `\;` só em colunas de lista, onde o `;` separa itens. O `;` separa
-  itens de qualquer lista, mesmo de uma lista gravada numa linha com outro separador.
+- Escapes: `\\`, `\|` e `\n`; `\;` só em colunas de lista, onde o `;` separa itens.
 
 Para pessoas, `--format table` (colunas alinhadas; células cortadas em `--width` caracteres,
 padrão 40, mínimo 3, `0` desliga; caracteres largos como emoji podem desalinhar) e `--format md` (tabela Markdown, para colar em notas) valem no `query` e
 no `aggregate`.
 
-`--format rec` e `--format json` também estão disponíveis e diferenciam campo vazio de campo
-ausente.
+`--format rec` (os registros na forma do `.arec`, com a proveniência) e `--format json` também
+estão disponíveis e diferenciam campo vazio de campo ausente.
 
 ## CLI
 
 ```sh
-agentrec describe memoria.rec
-agentrec query memoria.rec -w 'Confidence = high' -w 'Tags has infra' -f Id,Text --sort -Created --limit 20
-agentrec count memoria.rec -w 'Expires missing'
-agentrec query memoria.rec -w 'Confidence in high,medium' -w 'Created >= 2026-11-01' -w 'Tags nin rascunho'
-agentrec query memoria.rec -w 'Id = f51' --expand Origem      # registros referenciados
-agentrec aggregate memoria.rec --group-by Confidence -m count
-agentrec insert memoria.rec -t Fact -s Id=f51 -s 'Text=Usuário prefere pt-br' -s Tags=preferencia --actor agent:suporte
-agentrec update memoria.rec -w 'Id = f51' --append Tags=idioma --actor agent:suporte
-agentrec upsert memoria.rec -s Id=f51 -s Confidence=high --unset Expires --actor agent:suporte
-agentrec delete memoria.rec -w 'Id = f51'
-agentrec validate memoria.rec --strict   # em pre-commit/CI: sai com 1 também se houver aviso
+agentrec describe memoria.arec
+agentrec query memoria.arec -w 'Confidence = high' -w 'Tags has infra' -f Id,Text --sort -@created --limit 20
+agentrec count memoria.arec -w 'Expires missing'
+agentrec query memoria.arec -w 'Confidence in high,medium' -w '@created >= 2026-11-01' -w 'Tags nin rascunho'
+agentrec query memoria.arec -w 'Id = f51' --expand Origem      # registros referenciados
+agentrec aggregate memoria.arec --group-by Confidence -m count
+agentrec insert memoria.arec -s Id=f51 -s 'Text=Usuário prefere pt-br' -s Tags=preferencia,idioma --actor agent:suporte
+agentrec update memoria.arec -w 'Id = f51' --append Tags=rascunho --actor agent:suporte
+agentrec upsert memoria.arec -s Id=f51 -s Confidence=high --unset Expires --actor agent:suporte
+agentrec delete memoria.arec -w 'Id = f51'
+agentrec validate memoria.arec --strict   # em pre-commit/CI: sai com 1 também se houver aviso
 agentrec completion fish | source        # autocompletar (bash, zsh, fish, powershell)
 ```
 
@@ -133,31 +136,52 @@ As flags podem vir antes ou depois do arquivo. Cada comando tem `--help`.
   gradual e barrar os novos. O teto conta avisos, não quais são: corrigir um antigo abre espaço
   para um novo, então baixe o N à medida que corrigir.
 - **Ator:** escritas exigem o ator, por `--actor` ou pela variável `AGENTREC_ACTOR`.
-- **Valores:** `\n` dentro de um valor vira quebra de linha. Repita o campo (`-s Tags=a -s Tags=b`)
-  para criar uma lista. `--json '{...}'` aceita o registro inteiro.
+- **Valores:** `\n` dentro de um valor vira quebra de linha. Num campo de lista, `-s Tags=a,b` e
+  `-s Tags=a -s Tags=b` dão dois itens; para um item com vírgula, use `--json '{...}'`, que
+  aceita o registro inteiro. Num campo `decimal`, `-s Ficaram=72,6` grava `72.6`.
 - **Trava:** escritas esperam até 5 s pela trava do arquivo; `AGENTREC_LOCK_TIMEOUT=30s` muda o
-  limite. A trava usa um arquivo oculto ao lado do dado (`.memoria.rec.lock`; no Windows, com o
+  limite. A trava usa um arquivo oculto ao lado do dado (`.memoria.arec.lock`; no Windows, com o
   atributo de oculto). Ele é vazio e fica depois da escrita de propósito: apagá-lo permitiria que
   dois processos tivessem a trava ao mesmo tempo. Ponha `*.lock` no `.gitignore` do seu projeto.
 
 Códigos de saída: `0` sucesso; `1` erro de uso ou de validação; `2` conflito ou arquivo travado
 (pode repetir); `3` erro interno.
 
-## Importar dados
+## Importar
 
 ```sh
-agentrec import leituras.csv -t Leitura --key id -o leituras.rec
+agentrec import memoria.rec -o memoria.arec            # recfile do agentrec 0.3 ou do GNU
+agentrec import dados.rec --type Tarefa -o tarefas.arec # recfile com vários tipos: um por vez
+agentrec import leituras.csv --key id -o leituras.arec
 agentrec import dados.json -t Fato --schema-only        # só o esquema deduzido
 ```
 
-Lê CSV (com cabeçalho), JSON (array de objetos) ou JSONL (um objeto por linha; `-` lê a entrada
-padrão com `--from`). Deduz `int`, `real`, `bool`, `date` e `enum` (até 8 valores com alguma repetição, só com letras
-sem acento, números, `_` e `-`), sempre nas formas que o GNU recutils aceita, `%mandatory` (campos presentes em todos os
-registros), listas (arrays do JSON, com `%agentrec_list`) e objetos (`Pai_filho`, com
-`%agentrec_nested`). Nomes de coluna viram nomes válidos (`Título` → `Titulo`, `1ª visita` →
-`F_1_visita`). O resultado é conferido pelo `validate`; revise o esquema antes de usar. `-o` nunca
-sobrescreve um arquivo existente (no Windows, prefira `-o` a redirecionar com `>`, que pode gravar
-em UTF-16).
+**De um recfile (`.rec`):** é o caminho de migração dos arquivos do agentrec 0.3.
+
+- O esquema é convertido: `%type`, `%mandatory`, `%singular`, `%key`, `%sort`, `%doc`, `%auto` e
+  os descritores `%agentrec_*` viram `%field` com tipo e propriedades; campos repetidos viram
+  `list`; `Created_by`/`Created_at` e `Updated_by`/`Updated_at` viram `@created` e `@updated`.
+  Os campos ficam na ordem em que os descritores os citam (o `%allowed`, quando existe).
+- O que não tem equivalente aparece como aviso na saída de erro, sem bloquear: `%constraint`,
+  `%confidential`, `%size`, `%prohibit`, `%agentrec_nested`, tipos `range`, `size`, `field` e
+  `regexp` (viram `line` ou `int`), datas fora de ISO e referências a outro tipo do mesmo
+  recfile.
+- Um `%agentrec_ref` para `x.rec` vira `record: x.arec`, com o aviso de que esse arquivo também
+  precisa ser importado. Uma referência ao próprio tipo vira `record:` com o nome do `-o`.
+- Um recfile com vários tipos exige `--type`; cada tipo vira um arquivo.
+- Para conferir a migração, compare a saída do `query --format json` antes e depois; o
+  `validate` do arquivo novo também lista o que já estava inválido no antigo.
+
+**De CSV, JSON ou JSONL:** lê CSV (com cabeçalho), JSON (array de objetos) ou JSONL (um objeto por
+linha; `-` lê a entrada padrão com `--from`). Deduz `int`, `decimal`, `bool`, `date`, `datetime`
+e `enum` (até 8 valores com alguma repetição), campos obrigatórios (presentes em todos os
+registros), listas (arrays do JSON) e achata objetos (`Pai_filho`). Nomes de coluna viram nomes
+válidos (`Título` → `Titulo`, `1ª visita` → `F_1_visita`). O nome do tipo vem de `--type` ou,
+sem ele, do nome do `-o` (ou do arquivo de origem).
+
+O resultado é conferido pelo `validate`; revise o esquema antes de usar. `-o` precisa terminar em
+`.arec` e nunca sobrescreve um arquivo existente (no Windows, prefira `-o` a redirecionar com
+`>`, que pode gravar em UTF-16).
 
 ## Atualizar o agentrec
 
@@ -177,22 +201,22 @@ script de instalação, no Windows, ainda exige fechar os clientes. O comando n�
 ## Servidor MCP
 
 ```sh
-agentrec mcp memoria.rec tarefas.rec     # stdio; serve um ou mais arquivos
+agentrec mcp memoria.arec tarefas.arec   # stdio; serve um ou mais arquivos
 ```
 
 No Claude Code:
 
 ```sh
-claude mcp add agentrec -- agentrec mcp /caminho/memoria.rec
+claude mcp add agentrec -- agentrec mcp /caminho/memoria.arec
 ```
 
 Em clientes configurados por JSON:
 
 ```json
-{ "mcpServers": { "agentrec": { "command": "agentrec", "args": ["mcp", "/caminho/memoria.rec"] } } }
+{ "mcpServers": { "agentrec": { "command": "agentrec", "args": ["mcp", "/caminho/memoria.arec"] } } }
 ```
 
-- O `describe` termina com a versão do servidor (`server: agentrec 0.3.2`). Se o executável no
+- O `describe` termina com a versão do servidor (`server: agentrec 0.4.0`). Se o executável no
   disco for trocado depois que o servidor subiu (por um `agentrec upgrade`), todas as respostas
   ganham um aviso no fim: `note: agentrec X is installed, but this MCP server is still Y; restart
   the MCP client to use the new version.`
