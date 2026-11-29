@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
+
 	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/ops"
 )
@@ -191,5 +193,66 @@ func TestLockFileIsHidden(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "memoria.arec.lock")); err == nil {
 		t.Fatal("the old visible lock name must not be used")
+	}
+}
+
+func TestDryRunAndCreateOnly(t *testing.T) { // esquema-por-comando RN-3, RN-9; D-3, D-4
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.arec")
+	add := func(d *arec.Document) (string, error) {
+		d.InsertDirective(nil, arec.Node{Name: "%key", Value: "id"})
+		return "ok", nil
+	}
+	// dry run of a creation: output, but no file (only the lock, as any write)
+	out, err := Write(p, false, Options{DryRun: true, CreateOnly: true}, add)
+	if err != nil || out != "ok" {
+		t.Fatal(out, err)
+	}
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("dry run created the file")
+	}
+	// same errors as the real write: missing folder, locked file
+	missing := filepath.Join(dir, "nada", "a.arec")
+	for _, dry := range []bool{true, false} {
+		if _, err := Write(missing, false, Options{DryRun: dry, CreateOnly: true}, add); err == nil {
+			t.Fatalf("dry=%v: missing folder accepted", dry)
+		}
+	}
+	held := flock.New(LockPath(p))
+	if ok, _ := held.TryLock(); !ok {
+		t.Fatal("cannot hold the lock")
+	}
+	if _, err := Write(p, false, Options{DryRun: true, CreateOnly: true, LockTimeout: 50 * time.Millisecond}, add); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Fatalf("locked: %v", err)
+	}
+	_ = held.Unlock()
+	if _, err := Write(p, false, Options{CreateOnly: true}, add); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(p)
+	if string(data) != "%agentrec 1\n%key id\n" {
+		t.Fatalf("%q", data)
+	}
+	// exists: refused, in the dry run too
+	for _, dry := range []bool{true, false} {
+		if _, err := Write(p, false, Options{DryRun: dry, CreateOnly: true}, add); err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("dry=%v: %v", dry, err)
+		}
+	}
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(p, false, Options{CreateOnly: true}, add); err == nil {
+		t.Fatal("empty file accepted")
+	}
+	// dry run of an edit leaves the file as it was
+	if err := os.WriteFile(p, []byte("%agentrec 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(p, false, Options{DryRun: true}, add); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(p); string(data) != "%agentrec 1\n" {
+		t.Fatalf("%q", data)
 	}
 }

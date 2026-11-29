@@ -25,6 +25,14 @@ import (
 // Options configure writes.
 type Options struct {
 	LockTimeout time.Duration // default 5s
+	// DryRun runs the whole write (lock, read, apply, validate) without
+	// saving: the output and the errors are those of the real write
+	// (esquema-por-comando D-3). Only the lock file may be created, as in
+	// any write.
+	DryRun bool
+	// CreateOnly refuses a file that already exists, even empty (schema
+	// init, D-4). It implies create.
+	CreateOnly bool
 }
 
 // Test hooks.
@@ -95,6 +103,7 @@ func Write(path string, create bool, opts Options, fn func(*arec.Document) (stri
 	if err := checkExt(path); err != nil {
 		return "", err
 	}
+	create = create || opts.CreateOnly
 	if opts.LockTimeout <= 0 {
 		opts.LockTimeout = 5 * time.Second
 		if v, err := time.ParseDuration(os.Getenv("AGENTREC_LOCK_TIMEOUT")); err == nil && v > 0 {
@@ -114,7 +123,11 @@ func Write(path string, create bool, opts Options, fn func(*arec.Document) (stri
 	}
 	defer lock.Unlock() //nolint:errcheck
 	hide(lockPath)
+	return apply(path, create, opts, fn)
+}
 
+// apply reads the file, runs fn and saves the result (unless DryRun).
+func apply(path string, create bool, opts Options, fn func(*arec.Document) (string, error)) (string, error) {
 	old, err := os.ReadFile(path)
 	exists := err == nil
 	switch {
@@ -122,6 +135,8 @@ func Write(path string, create bool, opts Options, fn func(*arec.Document) (stri
 		old = nil
 	case errors.Is(err, fs.ErrNotExist):
 		return "", userErr("file %s does not exist", path)
+	case err == nil && opts.CreateOnly:
+		return "", userErr("file %s already exists; change its schema with the other 'schema' operations", path)
 	case err != nil:
 		return "", internal(err)
 	}
@@ -138,7 +153,7 @@ func Write(path string, create bool, opts Options, fn func(*arec.Document) (stri
 		return "", err
 	}
 	data := d.Bytes()
-	if exists && bytes.Equal(data, old) {
+	if opts.DryRun || exists && bytes.Equal(data, old) {
 		return out, nil
 	}
 	if afterApply != nil {
