@@ -6,8 +6,8 @@
 ## Onde parei
 
 - Última tarefa concluída: 18 (spec arquivada).
-- Próxima ação: release 0.4.0, depois da decisão do usuário sobre o CA-17.
-- Em aberto: CA-17 não atendido à risca (ver tarefa 15), decisão do usuário.
+- Próxima ação: nenhuma (release 0.4.0).
+- Em aberto: nada.
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
   removidos serão listados na tarefa 13.
@@ -130,7 +130,7 @@
   - Resultado: **não atendido à risca** (`benchmark/results/phase0-arec.md`). Alterações de
     campo têm diff idêntico; cada registro inserido ou removido com lista tem uma linha a mais (o
     cabeçalho do bloco), o que dá +2 a +6 linhas nos datasets com listas. Tokens: +0% a +4%.
-    Decisão pendente com o usuário: aceitar e revisar o CA-17, ou rever "lista sempre em bloco".
+    Aceito pelo usuário em 2026-11-29 (ver a rastreabilidade na spec).
 - [x] 16. Piloto: `import` das cópias dos três `.rec` na pasta de rascunho, com `validate`,
   comparação de contagem e de valores por chave, e consultas do dia a dia (`status =
   testada-falhou`, `--nearest idade=24 --per video`, `expand testes`). (cobre CA-15; D-11)

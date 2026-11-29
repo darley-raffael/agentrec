@@ -470,4 +470,4 @@ removido) e P-4 (chave composta, adiada) foram respondidas em 2026-11-29.
 | RN-36 a RN-39 | CA-15 | `importer/importer_test.go` › `TestFromRecfile`, `TestFromRecfileTypes`, `TestFromRecfileReviewFixes`; `cli/cli_test.go` › `TestEndToEnd`; piloto conferido à mão (tarefa 16) |
 | RN-40 | CA-2 | `cli/cli_test.go` › `TestEndToEnd` (`-t`); `mcp/server_test.go` › `TestTools` |
 | RN-41 | CA-16 | `ops/docs_test.go` › `TestFieldAndValueDocs`, `TestDescribeRolesAndDerived` |
-| — | CA-17 | `benchmark/bench/run_arec.py` → `benchmark/results/phase0-arec.md`. **Não atendido à risca**: alterações têm diff idêntico, mas cada registro inserido ou removido com lista tem uma linha a mais (o cabeçalho do bloco). Decisão pendente com o usuário. |
+| — | CA-17 | `benchmark/bench/run_arec.py` → `benchmark/results/phase0-arec.md`. **Não atendido à risca**: alterações têm diff idêntico, mas cada registro inserido ou removido com lista tem uma linha a mais (o cabeçalho do bloco). **Aceito pelo usuário em 2026-11-29** como custo da decisão "lista sempre em bloco"; os tokens a mais só contam para quem lê o arquivo cru, e o agente recebe o `recview`, igual nos dois formatos. |
