@@ -1,0 +1,6 @@
+%agentrec 1
+%key login
+
+%field login line
+
+login: ana

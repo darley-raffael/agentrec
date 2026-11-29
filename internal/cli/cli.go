@@ -8,17 +8,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/importer"
 	"github.com/darley-raffael/agentrec/internal/mcp"
 	"github.com/darley-raffael/agentrec/internal/ops"
 	"github.com/darley-raffael/agentrec/internal/query"
-	"github.com/darley-raffael/agentrec/internal/rec"
 	"github.com/darley-raffael/agentrec/internal/store"
 	"github.com/darley-raffael/agentrec/internal/upgrade"
 )
@@ -39,18 +40,20 @@ const condHelp = `Conditions (-w, repeatable, combined with AND):
   'Status = pending'  'Status != done'  'Port > 1000'  'Port >= 1000'  'Due <= 2026-12-31'
   'Status in pending,doing'  'Status nin done'  (in/nin: comma-separated; \, = literal comma)
   'Tags has infra'    'Text ~ redis'    'Text word CI'  'Due missing'  'Due present'
-On list fields (repeated fields) '=', 'in' and 'has' match a whole item; '~' on text matches a substring.`
+  '@created >= 2026-11-01'  '@updated_by = agent:x'  (provenance)
+On list fields '=', 'in' and 'has' match a whole item; '~' on text matches a substring.
+Decimal fields accept a comma in single-value conditions ('Views > 72,5'); in/nin always
+split on commas, so write 72.5 there.`
 
 const writeHelp = `Writes need an actor: --actor, or the AGENTREC_ACTOR environment variable.
 Writes wait up to 5s for the file lock (AGENTREC_LOCK_TIMEOUT, e.g. 30s, changes it).
-In values, \n becomes a line break; repeat a field (-s Tags=a -s Tags=b) for lists.
-For a list stored on one line (%agentrec_list: Tags ,), -s Tags=a,b also gives two items.`
+In values, \n becomes a line break. For a list field, -s Tags=a,b gives two items, and so
+does repeating the field (-s Tags=a -s Tags=b); for an item with a comma, use --json.
+A decimal field accepts a comma: -s Views=72,6 is written 72.6.`
 
-const rootLong = `agentrec stores structured data for AI agents in recfiles (GNU recutils
-compatible) and exposes it through this CLI and an MCP server.
-
-Records before any %rec descriptor are addressed with -t '(untyped records)' in
-files that have several types.
+const rootLong = `agentrec stores structured data for AI agents in .arec files (plain text, one
+record type per file, schema at the top) and exposes it through this CLI and an
+MCP server. To convert a recfile, CSV or JSON, use 'agentrec import'.
 
 Exit codes: 0 ok, 1 usage/validation error, 2 conflict or locked (retry), 3 internal error.`
 
@@ -81,8 +84,11 @@ type opts struct {
 	where, setRec, setF, appendF, unset, metrics                               []string
 }
 
+// addTypeFlag keeps -t/--type hidden only to explain that it is gone
+// (formato-proprio D-8).
 func addTypeFlag(c *cobra.Command, o *opts) {
-	c.Flags().StringVarP(&o.typ, "type", "t", "", "record type (needed when the file has several types)")
+	c.Flags().StringVarP(&o.typ, "type", "t", "", "")
+	_ = c.Flags().MarkHidden("type")
 }
 
 func addWhereFlags(c *cobra.Command, o *opts) {
@@ -97,7 +103,10 @@ func addActorFlag(c *cobra.Command, o *opts) {
 
 // request converts parsed flags into an ops.Request.
 func (o *opts) request() (ops.Request, error) {
-	req := ops.Request{Type: o.typ, Sort: o.sortBy, Limit: o.limit, Format: o.format, Width: o.width,
+	if o.typ != "" {
+		return ops.Request{}, userErr("-t/--type no longer exists: each .arec file holds a single record type")
+	}
+	req := ops.Request{Sort: o.sortBy, Limit: o.limit, Format: o.format, Width: o.width,
 		IncludeExpired: o.inclExp, IncludeSuperseded: o.inclSup}
 	if o.expectSet { // any value given, negative included, goes to ops (which refuses negatives)
 		e := o.expect
@@ -169,7 +178,7 @@ func (o *opts) env(path string) ops.Env {
 	return ops.Env{Actor: actor, Path: path, Load: store.Read}
 }
 
-func readCmd(use, short, long string, o *opts, fn func(*rec.Document, ops.Request, ops.Env) (string, error)) *cobra.Command {
+func readCmd(use, short, long string, o *opts, fn func(*arec.Document, ops.Request, ops.Env) (string, error)) *cobra.Command {
 	return &cobra.Command{
 		Use: use, Short: short, Long: long, Args: fileArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -191,7 +200,7 @@ func readCmd(use, short, long string, o *opts, fn func(*rec.Document, ops.Reques
 	}
 }
 
-func writeCmd(use, short, long string, create bool, o *opts, fn func(*rec.Document, ops.Request, ops.Env) (string, error)) *cobra.Command {
+func writeCmd(use, short, long string, create bool, o *opts, fn func(*arec.Document, ops.Request, ops.Env) (string, error)) *cobra.Command {
 	return &cobra.Command{
 		Use: use, Short: short, Long: long, Args: fileArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -200,7 +209,7 @@ func writeCmd(use, short, long string, create bool, o *opts, fn func(*rec.Docume
 				return err
 			}
 			env := o.env(args[0])
-			out, err := store.Write(args[0], create, store.Options{}, func(d *rec.Document) (string, error) { return fn(d, req, env) })
+			out, err := store.Write(args[0], create, store.Options{}, func(d *arec.Document) (string, error) { return fn(d, req, env) })
 			if err != nil {
 				return err
 			}
@@ -215,7 +224,7 @@ func writeCmd(use, short, long string, create bool, o *opts, fn func(*rec.Docume
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "agentrec",
-		Short:         "Recfile storage and tools for AI agents",
+		Short:         "Structured storage and tools for AI agents (.arec files)",
 		Long:          rootLong,
 		Version:       Version,
 		SilenceUsage:  true,
@@ -225,7 +234,7 @@ func newRoot() *cobra.Command {
 
 	var o opts
 	describe := readCmd("describe FILE", "Describe record types, fields and allowed values", "", &o,
-		func(d *rec.Document, _ ops.Request, _ ops.Env) (string, error) { return ops.Describe(d), nil })
+		func(d *arec.Document, _ ops.Request, env ops.Env) (string, error) { return ops.Describe(d, env), nil })
 
 	query := readCmd("query FILE", "List records matching conditions", condHelp, &o, ops.Query)
 	addTypeFlag(query, &o)
@@ -380,8 +389,8 @@ func assignments(pairs []string) (map[string]any, error) {
 		case nil:
 			m[k] = v
 		case string:
-			m[k] = []any{cur, v}
-		case []any:
+			m[k] = []string{cur, v}
+		case []string:
 			m[k] = append(cur, v)
 		}
 	}
@@ -395,21 +404,29 @@ func ensureNL(s string) string {
 	return s + "\n"
 }
 
-// importCommand converts CSV/JSON/JSONL into a recfile (import-e-upgrade RN-1 to RN-6).
+// importCommand converts a recfile, CSV, JSON or JSONL into an .arec file
+// (formato-proprio RN-36 to RN-39).
 func importCommand() *cobra.Command {
 	var typ, key, out, from string
 	var schemaOnly bool
 	c := &cobra.Command{
 		Use:   "import SOURCE",
-		Short: "Create a recfile from CSV, JSON or JSONL, deducing the schema",
-		Long: `Reads a CSV with a header, a JSON array of objects or JSONL (one object per line;
-SOURCE "-" reads standard input, with --from) and writes a recfile: types (int, real, bool,
-date, enum), %mandatory, lists (JSON arrays) and objects (Parent_child) are deduced from the
-data. Review the schema before using the file. Without -o, the result goes to standard output.`,
+		Short: "Create an .arec file from a recfile, CSV, JSON or JSONL",
+		Long: `Reads a recfile (.rec, agentrec 0.3 or GNU recutils), a CSV with a header, a JSON array
+of objects or JSONL (one object per line; SOURCE "-" reads standard input, with --from) and
+writes an .arec file.
+
+From a recfile, the schema is converted (%type, %mandatory, %key, %sort, %doc and the
+%agentrec_* descriptors) and provenance fields become @created/@updated; what has no
+equivalent is listed as a warning. A recfile with several types needs --type.
+
+From CSV and JSON, types (int, decimal, bool, date, datetime, enum), required fields and
+lists are deduced from the data; --type names the record type (default: the file name).
+Review the schema before using the file. Without -o, the result goes to standard output.`,
 		Args: fileArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if typ == "" {
-				return userErr("import needs -t TYPE, the name of the record type to create")
+			if out != "" && !strings.EqualFold(filepath.Ext(out), ".arec") {
+				return userErr("-o must name an .arec file, got %q", out)
 			}
 			var in io.Reader = cmd.InOrStdin()
 			if args[0] != "-" {
@@ -420,9 +437,12 @@ data. Review the schema before using the file. Without -o, the result goes to st
 				defer f.Close()
 				in = f
 			}
-			text, err := importer.Run(in, importer.Options{Type: typ, Key: key, From: from, Source: args[0], SchemaOnly: schemaOnly, Now: time.Now()})
+			text, warnings, err := importer.Run(in, importer.Options{Type: typ, Key: key, From: from, Source: args[0], Output: out, SchemaOnly: schemaOnly, Now: time.Now()})
 			if err != nil {
 				return userErr("%v", err)
+			}
+			for _, w := range warnings {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 			}
 			if out == "" {
 				fmt.Fprint(cmd.OutOrStdout(), text)
@@ -446,10 +466,10 @@ data. Review the schema before using the file. Without -o, the result goes to st
 			return nil
 		},
 	}
-	c.Flags().StringVarP(&typ, "type", "t", "", "name of the record type to create (required)")
-	c.Flags().StringVar(&key, "key", "", "field to use as %key (must be present and unique)")
+	c.Flags().StringVarP(&typ, "type", "t", "", "CSV/JSON: name of the record type (default: the file name); recfile: the type to import")
+	c.Flags().StringVar(&key, "key", "", "CSV/JSON: field to use as %key (must be present and unique)")
 	c.Flags().StringVarP(&out, "output", "o", "", "write to this file (never overwrites) instead of standard output")
-	c.Flags().StringVar(&from, "from", "", "csv, json or jsonl (default: by the file suffix)")
+	c.Flags().StringVar(&from, "from", "", "rec, csv, json or jsonl (default: by the file suffix)")
 	c.Flags().BoolVar(&schemaOnly, "schema-only", false, "write only the deduced schema")
 	return c
 }

@@ -58,13 +58,16 @@ func run(t *testing.T, env []string, args ...string) res {
 	return res{o.String(), e.String(), code}
 }
 
-func TestEndToEnd(t *testing.T) {
-	f := filepath.Join(t.TempDir(), "tasks.rec")
-	actor := []string{"AGENTREC_ACTOR=agent:e2e"}
-	fk := filepath.Join(t.TempDir(), "keyed.rec")
-	_ = os.WriteFile(fk, []byte("%rec: Task\n%key: Id\n"), 0o644)
+const taskHeader = "%agentrec 1\n%type Task\n%key Id\n\n%field Id line\n%field Title text\n%field Status enum\n  values:\n    pending\n    doing\n    done\n%field Tags list line\n"
 
-	if r := run(t, nil, "insert", f, "-t", "Task", "-s", "Id=t1", "-s", "Title=Write spec"); r.code != 1 || !strings.Contains(r.err, "actor is required") {
+func TestEndToEnd(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "tasks.arec")
+	_ = os.WriteFile(f, []byte(taskHeader), 0o644)
+	actor := []string{"AGENTREC_ACTOR=agent:e2e"}
+	fk := filepath.Join(t.TempDir(), "keyed.arec")
+	_ = os.WriteFile(fk, []byte("%agentrec 1\n%type Task\n%key Id\n"), 0o644)
+
+	if r := run(t, nil, "insert", f, "-s", "Id=t1", "-s", "Title=Write spec"); r.code != 1 || !strings.Contains(r.err, "actor is required") {
 		t.Fatalf("insert without actor: %+v", r)
 	}
 	steps := []struct {
@@ -72,8 +75,9 @@ func TestEndToEnd(t *testing.T) {
 		code int
 		out  string
 	}{
-		{[]string{"insert", f, "-t", "Task", "-s", "Id=t1", "-s", "Title=Write spec", "-s", "Status=pending", "-s", "Tags=docs", "-s", "Tags=spec"}, 0, "inserted 1 record"},
-		{[]string{"insert", f, "--json", `{"Id":"t2","Title":"Code\nit","Status":"doing","Tags":["code"]}`}, 0, "inserted 1 record"},
+		{[]string{"insert", f, "-s", "Id=t1", "-s", "Title=Write spec", "-s", "Status=pending", "-s", "Tags=docs", "-s", "Tags=spec"}, 0, "inserted t1"},
+		{[]string{"insert", f, "--json", `{"Id":"t2","Title":"Code\nit","Status":"doing","Tags":["code"]}`}, 0, "inserted t2"},
+		{[]string{"insert", f, "-t", "Task", "-s", "Id=t9"}, 1, "-t/--type no longer exists: each .arec file holds a single record type"}, // RN-40, CA-2
 		{[]string{"count", f, "-w", "Tags has spec"}, 0, "1"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--append", "Tags=review"}, 0, "1 record updated"},
 		{[]string{"query", f, "-w", "Status = done", "-f", "Id,Tags"}, 0, "Task[1]{Id|Tags}\nt1|docs;spec;review\n"},
@@ -84,13 +88,14 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"count", f, "-w", "Status nin done"}, 0, "1"},
 		{[]string{"query", f, "-w", "Id <= t1", "-f", "Id"}, 0, "Task[1]{Id}\nt1\n"},
 		{[]string{"count", f, "-w", "Status in"}, 1, "operator in needs a value"},
-		{[]string{"query", "--help"}, 0, "'Status nin done'"},                                                  // RN-7
-		{[]string{"count", f, "-w", "Status like x"}, 1, "use =, !=, in, nin, ~ (contains), has, word, >, >="}, // RN-7
+		{[]string{"query", "--help"}, 0, "'Status nin done'"},
+		{[]string{"count", f, "-w", "Status like x"}, 1, "use =, !=, in, nin, ~ (contains), has, word, >, >="},
 		{[]string{"count", f, "-w", "Status in ,"}, 1, "needs at least one value"},
+		{[]string{"count", f, "-w", "@created_by = agent:e2e"}, 0, "2"}, // RN-32
 		{[]string{"query", f, "--format", "json", "-w", "Id = t2", "-f", "Title"}, 0, `"Title": "Code\nit"`},
 		{[]string{"update", f, "-w", "Id = t2", "-s", "Status=pending"}, 0, "1 record updated"}, // -s shorthand
 		{[]string{"insert", f, "--json", `{"Id":"t3","Title":"x","Tags":[["a"]]}`}, 1, "no nested lists"},
-		{[]string{"update", f, "-w", "Id = t1", "-w", "Status = pending", "--set", "Status=x", "--expect", "1"}, 2, "expected 1 record(s) to change, 0 matched"}, // escritas-e-esquema CA-1
+		{[]string{"update", f, "-w", "Id = t1", "-w", "Status = pending", "--set", "Status=doing", "--expect", "1"}, 2, "expected 1 record(s) to change, 0 matched"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--expect", "-5"}, 1, "expect must be 0 or more"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--expect", "1"}, 0, "1 record updated"},
 		{[]string{"delete", f, "-w", "Id = nope", "--expect", "1"}, 2, "expected 1 record(s) to change, 0 matched"},
@@ -98,19 +103,19 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=x", "--unset", "Status"}, 1, "use --set OR --unset"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Nope=1"}, 1, `unknown field "Nope"`},
 		{[]string{"query", f, "-w", "Status like x"}, 1, "unknown operator"},
-		{[]string{"upsert", fk, "-t", "Task", "-s", "Id=t3", "-s", "Title=Upsert", "-s", "Status=pending", "-s", "Tags=a"}, 0, "inserted t3"},
+		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Title=Upsert", "-s", "Status=pending", "-s", "Tags=a"}, 0, "inserted t3"},
 		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Status=done", "--unset", "Tags"}, 0, "updated t3"},
 		{[]string{"query", fk, "-w", "Id = t3", "--format", "rec", "-f", "Title,Status"}, 0, "Title: Upsert\nStatus: done\n"}, // rec follows the projection order
 		{[]string{"describe", fk}, 0, "Type Task: 1 records"},
 		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Tags=x", "--unset", "Tags"}, 1, "use -s/--json OR --unset for field Tags"},
 		{[]string{"upsert", fk, "--json", `{"Id":"t3","Status":"doing"}`}, 0, "updated t3"},
 		{[]string{"upsert", fk, "--json", `{"Id":"t4"}`, "-s", "Id=t5"}, 1, "use --json OR -s/--set"},
-		{[]string{"upsert", fk, "-s", "Id=t3", "-s", "Nope=1"}, 1, `unknown field "Nope"`}, // CA-16
 		{[]string{"delete", fk, "-w", "Id = t3"}, 0, "1 record deleted"},
 		{[]string{"delete", f, "-w", "Id = t2"}, 0, "1 record deleted"},
-		{[]string{"validate", f}, 0, "1 records in 1 types: 0 errors"},
-		{[]string{"describe", f}, 0, "Type Task: 1 records."},
-		{[]string{"query", filepath.Join(t.TempDir(), "missing.rec")}, 1, "does not exist"},
+		{[]string{"validate", f}, 0, "1 records in Task: 0 errors"},
+		{[]string{"describe", f}, 0, "Type Task: 1 records"},
+		{[]string{"query", filepath.Join(t.TempDir(), "missing.arec")}, 1, "does not exist"},
+		{[]string{"query", filepath.Join(t.TempDir(), "old.rec")}, 1, "agentrec import"}, // RN-5, CA-1
 		{[]string{"bogus", f}, 1, "unknown command"},
 		{[]string{"query"}, 1, "needs FILE"},
 		{[]string{"query", "-w", "Status = done", f}, 0, "Task[1]{"}, // flags before FILE (Cobra)
@@ -123,14 +128,17 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("%v: code %d (want %d)\nstdout: %s\nstderr: %s\nwant: %q", s.args, r.code, s.code, r.out, r.err, s.out)
 		}
 	}
-	// ajustes-do-piloto: split by the separator and --nearest/--per through the CLI
-	fp := filepath.Join(t.TempDir(), "p.rec")
-	_ = os.WriteFile(fp, []byte("%rec: L\n%key: Id\n%type: Idade int\n%agentrec_list: Testes ,\n\nId: 1\nV: a\nIdade: 3\n\nId: 2\nV: a\nIdade: 23\n"), 0o644)
-	if r := run(t, actor, "upsert", fp, "-s", "Id=1", "-s", "Testes=C1,C2"); r.code != 0 {
+	// lists split by comma, decimal comma and --nearest/--per through the CLI
+	fp := filepath.Join(t.TempDir(), "p.arec")
+	_ = os.WriteFile(fp, []byte("%agentrec 1\n%type L\n%key Id\n\n%field Id line\n%field V line\n%field Idade int\n%field Ficaram decimal\n%field Testes list line\n\nId: 1\nV: a\nIdade: 3\n\nId: 2\nV: a\nIdade: 23\n"), 0o644)
+	if r := run(t, actor, "upsert", fp, "-s", "Id=1", "-s", "Testes=C1,C2", "-s", "Ficaram=72,6"); r.code != 0 {
 		t.Fatal(r)
 	}
-	if data, _ := os.ReadFile(fp); !strings.Contains(string(data), "Testes: C1, C2\n") {
-		t.Fatalf("split:\n%s", data)
+	if data, _ := os.ReadFile(fp); !strings.Contains(string(data), "Ficaram: 72.6\nTestes:\n  - C1\n  - C2\n") {
+		t.Fatalf("split / decimal comma:\n%s", data)
+	}
+	if r := run(t, nil, "count", fp, "-w", "Ficaram > 72,5"); r.code != 0 || r.out != "1\n" {
+		t.Fatalf("decimal comma in a condition: %+v", r)
 	}
 	if r := run(t, nil, "query", fp, "--nearest", "Idade=24", "--per", "V", "-f", "Id"); r.code != 0 || r.out != "L[1]{Id}\n2\n" {
 		t.Fatalf("nearest: %+v", r)
@@ -138,72 +146,57 @@ func TestEndToEnd(t *testing.T) {
 	if r := run(t, actor, "update", fp, "-w", "Id = 1", "--append", "Testes=C3,,C4,"); r.code != 0 {
 		t.Fatal(r)
 	}
-	if data, _ := os.ReadFile(fp); !strings.Contains(string(data), "Testes: C1, C2, C3, C4\n") {
+	if data, _ := os.ReadFile(fp); !strings.Contains(string(data), "Testes:\n  - C1\n  - C2\n  - C3\n  - C4\n") {
 		t.Fatalf("append split:\n%s", data)
 	}
 	if r := run(t, nil, "query", fp, "--per", "V"); r.code != 1 || !strings.Contains(r.err, "per needs nearest") {
 		t.Fatalf("per without nearest: %+v", r)
 	}
 
-	// import-e-upgrade CA-5: -o never overwrites; --schema-only
+	// import: -o never overwrites; --schema-only; recfile
 	src := filepath.Join(t.TempDir(), "d.csv")
 	_ = os.WriteFile(src, []byte("id,v\n1,a\n2,a\n"), 0o644)
-	outp := filepath.Join(filepath.Dir(src), "d.rec")
-	if r := run(t, nil, "import", src, "-t", "D", "--key", "id", "-o", outp); r.code != 0 || !strings.Contains(r.out, "wrote") {
+	outp := filepath.Join(filepath.Dir(src), "d.arec")
+	if r := run(t, nil, "import", src, "--key", "id", "-o", outp); r.code != 0 || !strings.Contains(r.out, "wrote") {
 		t.Fatalf("import: %+v", r)
 	}
-	if r := run(t, nil, "validate", outp); r.code != 0 {
+	if r := run(t, nil, "validate", outp); r.code != 0 || !strings.Contains(r.out, "2 records in d: 0 errors") {
 		t.Fatalf("imported file invalid: %+v", r)
 	}
-	if r := run(t, nil, "import", src, "-t", "D", "-o", outp); r.code != 1 || !strings.Contains(r.err, "already exists") {
+	if r := run(t, nil, "import", src, "-o", outp); r.code != 1 || !strings.Contains(r.err, "already exists") {
 		t.Fatalf("overwrite: %+v", r)
 	}
-	if r := run(t, nil, "import", src, "-t", "D", "--schema-only"); r.code != 0 || strings.Contains(r.out, "v: a") || !strings.Contains(r.out, "%type: v enum a") {
+	if r := run(t, nil, "import", src, "-o", filepath.Join(t.TempDir(), "x.rec")); r.code != 1 || !strings.Contains(r.err, "-o must name an .arec file") {
+		t.Fatalf("output extension: %+v", r)
+	}
+	if r := run(t, nil, "import", src, "-t", "D", "--schema-only"); r.code != 0 || strings.Contains(r.out, "v: a") || !strings.Contains(r.out, "%field v enum") {
 		t.Fatalf("schema-only: %+v", r)
 	}
-
-	// listas-e-objetos: empty list vs removed field through the CLI
-	fl := filepath.Join(t.TempDir(), "l.rec")
-	_ = os.WriteFile(fl, []byte("%rec: N\n%key: Id\n%agentrec_list: Tags ,\n\nId: 1\nTags: a, b\n"), 0o644)
-	for _, step := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"upsert", fl, "-s", "Id=1", "-s", "Tags="}, "Id: 1\nTags:"},
-		{[]string{"upsert", fl, "--json", `{"Id":"1","Tags":["c","d"]}`}, "Id: 1\nTags: c, d\n"},
-		{[]string{"upsert", fl, "--json", `{"Id":"1","Tags":[]}`}, "Id: 1\nTags:"},
-		{[]string{"update", fl, "-w", "Id = 1", "--append", "Tags=e"}, "Id: 1\nTags: e\n"},
-	} {
-		if r := run(t, actor, step.args...); r.code != 0 {
-			t.Fatalf("%v: %+v", step.args, r)
-		}
-		if data, _ := os.ReadFile(fl); !strings.Contains(string(data), step.want) {
-			t.Fatalf("%v:\n%s", step.args, data)
-		}
+	rec := filepath.Join(t.TempDir(), "old.rec")
+	_ = os.WriteFile(rec, []byte("%rec: N\n%key: Id\n%size: 3\n\nId: 1\nCreated_by: x\nCreated_at: 2026-01-01T00:00:00Z\n"), 0o644)
+	if r := run(t, nil, "import", rec, "-o", filepath.Join(filepath.Dir(rec), "old.arec")); r.code != 0 || !strings.Contains(r.err, "warning: %size has no equivalent") {
+		t.Fatalf("import recfile: %+v", r)
 	}
-	if r := run(t, actor, "upsert", fl, "-s", "Id=1", "--unset", "Tags"); r.code != 0 {
-		t.Fatal(r)
-	}
-	if data, _ := os.ReadFile(fl); strings.Contains(string(data), "Tags:") && strings.Count(string(data), "Tags") > 1 {
-		t.Fatalf("--unset must remove the field:\n%s", data)
+	if r := run(t, nil, "query", filepath.Join(filepath.Dir(rec), "old.arec"), "-f", "Id,@created_by"); r.code != 0 || r.out != "N[1]{Id|@created_by}\n1|x\n" {
+		t.Fatalf("imported recfile: %+v", r)
 	}
 
-	// consultas-e-referencias CA-10/CA-11 through the CLI: paths are relative to the file
+	// references: paths are relative to the file
 	dir := t.TempDir()
-	ar, cr := filepath.Join(dir, "a.rec"), filepath.Join(dir, "c.rec")
-	_ = os.WriteFile(ar, []byte("%rec: A\n%key: Id\n%agentrec_ref: Canal c.rec Canal\n\nId: a1\nCanal: x\n\nId: a2\nCanal: nada\n"), 0o644)
-	_ = os.WriteFile(cr, []byte("%rec: Canal\n%key: Id\n\nId: x\nNome: Xis\n"), 0o644)
-	if r := run(t, nil, "validate", ar); r.code != 1 || !strings.Contains(r.out, `A a2: field Canal: Canal "nada" does not exist in c.rec`) {
+	ar, cr := filepath.Join(dir, "a.arec"), filepath.Join(dir, "c.arec")
+	_ = os.WriteFile(ar, []byte("%agentrec 1\n%type A\n%key Id\n\n%field Id line\n%field Canal ref\n  record: c.arec\n\nId: a1\nCanal: x\n\nId: a2\nCanal: nada\n"), 0o644)
+	_ = os.WriteFile(cr, []byte("%agentrec 1\n%type Canal\n%key Id\n\nId: x\nNome: Xis\n"), 0o644)
+	if r := run(t, nil, "validate", ar); r.code != 1 || !strings.Contains(r.out, `A a2: field Canal: "nada" does not exist in c.arec`) {
 		t.Fatalf("validate refs: %+v", r)
 	}
-	if r := run(t, nil, "query", ar, "-w", "Id = a1", "--expand", "Canal"); r.code != 0 || !strings.Contains(r.out, "Canal@c.rec[1]{Id|Nome}\nx|Xis\n") {
+	if r := run(t, nil, "query", ar, "-w", "Id = a1", "--expand", "Canal"); r.code != 0 || !strings.Contains(r.out, "Canal@c.arec[1]{Id|Nome}\nx|Xis\n") {
 		t.Fatalf("expand: %+v", r)
 	}
 	if r := run(t, nil, "upsert", fk, "-s", "Id=t1"); r.code != 1 || !strings.Contains(r.err, "actor is required") {
 		t.Fatalf("upsert without actor: %+v", r)
 	}
 	data, _ := os.ReadFile(f)
-	if !strings.Contains(string(data), "Created_by: agent:e2e") || !strings.Contains(string(data), "Updated_by: agent:e2e") {
+	if !strings.Contains(string(data), "@created: ") || !strings.Contains(string(data), " agent:e2e\n@updated: ") {
 		t.Fatalf("provenance missing:\n%s", data)
 	}
 	if r := run(t, nil, "version"); r.code != 0 || !strings.HasPrefix(r.out, "agentrec ") {
@@ -211,19 +204,19 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-func TestValidateExitCode(t *testing.T) { // CA-7
-	f := filepath.Join(t.TempDir(), "x.rec")
-	_ = os.WriteFile(f, []byte("%rec: T\n%mandatory: Title\n\nId: 1\n"), 0o644)
+func TestValidateExitCode(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "x.arec")
+	_ = os.WriteFile(f, []byte("%agentrec 1\n%type T\n\n%field Id line\n%field Title line required\n\nId: 1\n"), 0o644)
 	r := run(t, nil, "validate", f)
-	if r.code != 1 || !strings.Contains(r.out, "line 4: T (record at line 4): field Title: mandatory field is missing") {
+	if r.code != 1 || !strings.Contains(r.out, "line 7: T (record at line 7): field Title: required field is missing") {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestValidateMaxWarnings(t *testing.T) { // #18
-	f := filepath.Join(t.TempDir(), "x.rec")
-	// two %sort descriptors and a %sort on a missing field: warnings only
-	_ = os.WriteFile(f, []byte("%rec: T\n%sort: Nada\n%sort: Id\n\nId: 1\n"), 0o644)
+	f := filepath.Join(t.TempDir(), "x.arec")
+	// a %sort on two missing fields: warnings only
+	_ = os.WriteFile(f, []byte("%agentrec 1\n%type T\n%sort Nada Outro\n\n%field Id line\n\nId: 1\n"), 0o644)
 	r := run(t, nil, "validate", f)
 	if r.code != 0 || !strings.Contains(r.out, ": 0 errors, 2 warnings") {
 		t.Fatalf("no limit: %+v", r)
@@ -252,15 +245,15 @@ func TestValidateMaxWarnings(t *testing.T) { // #18
 		t.Fatalf("negative: %+v", r)
 	}
 	// errors still exit 1 whatever the limit
-	_ = os.WriteFile(f, []byte("%rec: T\n%mandatory: Title\n\nId: 1\n"), 0o644)
+	_ = os.WriteFile(f, []byte("%agentrec 1\n\n%field Id line\n%field Title line required\n\nId: 1\n"), 0o644)
 	if r := run(t, nil, "validate", f, "--max-warnings", "9"); r.code != 1 {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestConcurrentProcesses(t *testing.T) { // CA-18
-	f := filepath.Join(t.TempDir(), "n.rec")
-	_ = os.WriteFile(f, []byte("%rec: Note\n%key: Id\n"), 0o644)
+	f := filepath.Join(t.TempDir(), "n.arec")
+	_ = os.WriteFile(f, []byte("%agentrec 1\n%type Note\n%key Id\n"), 0o644)
 	var wg sync.WaitGroup
 	results := make([]res, 20)
 	for i := range 20 {

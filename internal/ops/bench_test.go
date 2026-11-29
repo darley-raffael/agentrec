@@ -5,16 +5,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/query"
-	"github.com/darley-raffael/agentrec/internal/rec"
 )
 
 func bigDoc(b *testing.B) []byte {
 	var sb strings.Builder
-	sb.WriteString("%rec: Fact\n%key: Id\n%type: Confidence enum high medium low\n%type: Score int\n")
+	sb.WriteString("%agentrec 1\n%type Fact\n%key Id\n\n%field Id line\n%field Text line\n%field Confidence enum\n  values:\n    high\n    medium\n    low\n%field Score int\n%field Tags list line\n")
 	lv := []string{"high", "medium", "low"}
 	for i := range 10000 {
-		fmt.Fprintf(&sb, "\nId: f%d\nText: Fact number %d about service %d\nConfidence: %s\nScore: %d\nTags: t%d\n", i, i, i%37, lv[i%3], i%100, i%11)
+		fmt.Fprintf(&sb, "\nId: f%d\nText: Fact number %d about service %d\nConfidence: %s\nScore: %d\nTags:\n  - t%d\n", i, i, i%37, lv[i%3], i%100, i%11)
 	}
 	return []byte(sb.String())
 }
@@ -22,7 +22,7 @@ func bigDoc(b *testing.B) []byte {
 func BenchmarkQuery10k(b *testing.B) {
 	data := bigDoc(b)
 	for b.Loop() {
-		d, _ := rec.Parse(data)
+		d, _ := arec.Parse(data)
 		_, _ = Query(d, Request{Where: []query.Cond{{Field: "Confidence", Op: "eq", Value: "high"}, {Field: "Score", Op: "gt", Value: "50"}}, Sort: "-Score", Limit: 20}, Env{})
 	}
 }
@@ -30,7 +30,7 @@ func BenchmarkQuery10k(b *testing.B) {
 func BenchmarkUpdate10k(b *testing.B) {
 	data := bigDoc(b)
 	for b.Loop() {
-		d, _ := rec.Parse(data)
+		d, _ := arec.Parse(data)
 		_, _ = Update(d, Request{Where: []query.Cond{{Field: "Id", Op: "eq", Value: "f9999"}}, Set: map[string]any{"Score": "99"}}, Env{Actor: "x"})
 		_ = d.Bytes()
 	}

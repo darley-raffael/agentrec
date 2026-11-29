@@ -12,13 +12,13 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/ops"
 	"github.com/darley-raffael/agentrec/internal/query"
-	"github.com/darley-raffael/agentrec/internal/rec"
 	"github.com/darley-raffael/agentrec/internal/store"
 )
 
-const instructions = `agentrec gives you structured data stored in recfiles. Do not read or edit the file directly: use these tools.
+const instructions = `agentrec gives you structured data stored in .arec files. Do not read or edit the file directly: use these tools.
 Start with describe to learn the record types, fields and allowed values.
 Use count for "how many" questions and query with conditions to find records; do not count or filter rows yourself.
 Writes are validated against the schema; if a write is rejected nothing is changed and the error says how to fix it.`
@@ -33,7 +33,6 @@ type describeIn struct {
 
 type queryIn struct {
 	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
-	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Where   []query.Cond `json:"where,omitempty" jsonschema:"conditions, ANDed"`
 	Fields  []string     `json:"fields,omitempty" jsonschema:"fields to return"`
 	Sort    string       `json:"sort,omitempty" jsonschema:"sort field; -field for descending. Default: the %sort of the type, else file order (see describe)"`
@@ -47,7 +46,6 @@ type queryIn struct {
 
 type aggregateIn struct {
 	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
-	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Where   []query.Cond `json:"where,omitempty" jsonschema:"conditions, ANDed"`
 	Include []string     `json:"include,omitempty"`
 	GroupBy []string     `json:"group_by,omitempty" jsonschema:"fields to group by (a list field gives one group per item)"`
@@ -59,28 +57,24 @@ type aggregateIn struct {
 
 type countIn struct {
 	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
-	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Where   []query.Cond `json:"where,omitempty" jsonschema:"conditions, ANDed"`
 	Include []string     `json:"include,omitempty"`
 }
 
 type insertIn struct {
 	File   string         `json:"file,omitempty" jsonschema:"data file (when several)"`
-	Type   string         `json:"type,omitempty" jsonschema:"record type (when several or none yet)"`
 	Record map[string]any `json:"record" jsonschema:"field: value; arrays for list fields"`
 	Actor  string         `json:"actor,omitempty" jsonschema:"who changes (default: client name)"`
 }
 
 type upsertIn struct {
 	File   string         `json:"file,omitempty" jsonschema:"data file (when several)"`
-	Type   string         `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Record map[string]any `json:"record" jsonschema:"key field plus the fields to write; null removes a field; arrays for list fields"`
 	Actor  string         `json:"actor,omitempty" jsonschema:"who changes (default: client name)"`
 }
 
 type updateIn struct {
 	File    string         `json:"file,omitempty" jsonschema:"data file (when several)"`
-	Type    string         `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Where   []query.Cond   `json:"where" jsonschema:"conditions, ANDed"`
 	Set     map[string]any `json:"set,omitempty" jsonschema:"field: new value (null removes)"`
 	Append  map[string]any `json:"append,omitempty" jsonschema:"field: values to add to a list"`
@@ -91,7 +85,6 @@ type updateIn struct {
 
 type deleteIn struct {
 	File    string       `json:"file,omitempty" jsonschema:"data file (when several)"`
-	Type    string       `json:"type,omitempty" jsonschema:"record type (when several)"`
 	Where   []query.Cond `json:"where" jsonschema:"conditions, ANDed"`
 	Include []string     `json:"include,omitempty"`
 	Expect  *int         `json:"expect,omitempty" jsonschema:"number of records that must be deleted; otherwise nothing is deleted (conflict)"`
@@ -199,7 +192,7 @@ func (s *server) result(out string, err error) (*sdk.CallToolResult, any, error)
 	return &sdk.CallToolResult{IsError: isErr, Content: []sdk.Content{&sdk.TextContent{Text: out}}}, nil, nil
 }
 
-func (s *server) read(name string, fn func(*rec.Document, ops.Env) (string, error)) (string, error) {
+func (s *server) read(name string, fn func(*arec.Document, ops.Env) (string, error)) (string, error) {
 	path, err := s.file(name)
 	if err != nil {
 		return "", err
@@ -211,13 +204,13 @@ func (s *server) read(name string, fn func(*rec.Document, ops.Env) (string, erro
 	return fn(d, ops.Env{Path: path, Load: store.Read})
 }
 
-func (s *server) write(name string, create bool, actor string, fn func(*rec.Document, ops.Env) (string, error)) (string, error) {
+func (s *server) write(name string, create bool, actor string, fn func(*arec.Document, ops.Env) (string, error)) (string, error) {
 	path, err := s.file(name)
 	if err != nil {
 		return "", err
 	}
 	env := ops.Env{Actor: actor, Path: path, Load: store.Read}
-	return store.Write(path, create, store.Options{}, func(d *rec.Document) (string, error) { return fn(d, env) })
+	return store.Write(path, create, store.Options{}, func(d *arec.Document) (string, error) { return fn(d, env) })
 }
 
 // NewServer builds the MCP server for the given files.
@@ -228,58 +221,58 @@ func NewServer(files []string, version string) *sdk.Server {
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "describe", InputSchema: inputSchema[describeIn](single), Description: "Schema of the data: types, fields, required fields, allowed values, and the server version. Call it first."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in describeIn) (*sdk.CallToolResult, any, error) {
-			return s.result(s.read(in.File, func(d *rec.Document, _ ops.Env) (string, error) {
-				return ops.Describe(d) + "server: agentrec " + s.version + "\n", nil
+			return s.result(s.read(in.File, func(d *arec.Document, env ops.Env) (string, error) {
+				return ops.Describe(d, env) + "server: agentrec " + s.version + "\n", nil
 			}))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "query", InputSchema: inputSchema[queryIn](single), Description: "List records matching where. Output: Type[shown/total]{f1|f2...}, then one row per record; '|' separates fields, ';' list values, empty = missing. expand adds the records that reference fields point to."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in queryIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
-			r := ops.Request{Type: in.Type, Where: in.Where, Fields: in.Fields, Sort: in.Sort, Limit: in.Limit,
+			r := ops.Request{Where: in.Where, Fields: in.Fields, Sort: in.Sort, Limit: in.Limit,
 				IncludeExpired: exp, IncludeSuperseded: sup, Format: in.Format, Expand: in.Expand, Nearest: in.Nearest, Per: in.Per}
 			r.Width = 40 // format table: same default as the CLI
-			return s.result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Query(d, r, env) }))
+			return s.result(s.read(in.File, func(d *arec.Document, env ops.Env) (string, error) { return ops.Query(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "count", InputSchema: inputSchema[countIn](single), Description: "Count records matching where. Use it for every 'how many' question."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in countIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
-			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
-			return s.result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Count(d, r, env) }))
+			r := ops.Request{Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup}
+			return s.result(s.read(in.File, func(d *arec.Document, env ops.Env) (string, error) { return ops.Count(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "aggregate", InputSchema: inputSchema[aggregateIn](single), Description: "Compute count, sum, avg, min or max over records matching where, optionally per group (group_by). Use it for totals, averages and comparisons between groups instead of adding values yourself."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in aggregateIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
-			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup,
+			r := ops.Request{Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup,
 				GroupBy: in.GroupBy, Metrics: in.Metrics, Sort: in.Sort, Limit: in.Limit, Format: in.Format}
 			r.Width = 40
-			return s.result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { return ops.Aggregate(d, r, env) }))
+			return s.result(s.read(in.File, func(d *arec.Document, env ops.Env) (string, error) { return ops.Aggregate(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "insert", InputSchema: inputSchema[insertIn](single), Description: "Insert one record. Values are validated; provenance is automatic."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in insertIn) (*sdk.CallToolResult, any, error) {
-			r := ops.Request{Type: in.Type, Record: in.Record}
-			return s.result(s.write(in.File, true, actorOf(req, in.Actor), func(d *rec.Document, env ops.Env) (string, error) { return ops.Insert(d, r, env) }))
+			r := ops.Request{Record: in.Record}
+			return s.result(s.write(in.File, true, actorOf(req, in.Actor), func(d *arec.Document, env ops.Env) (string, error) { return ops.Insert(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "upsert", InputSchema: inputSchema[upsertIn](single), Description: "Write one record by its key: creates it if the key does not exist, otherwise changes only the fields sent (null removes a field) and keeps the others. Needs %key; the key is required in record."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in upsertIn) (*sdk.CallToolResult, any, error) {
-			r := ops.Request{Type: in.Type, Record: in.Record}
-			return s.result(s.write(in.File, false, actorOf(req, in.Actor), func(d *rec.Document, env ops.Env) (string, error) { return ops.Upsert(d, r, env) }))
+			r := ops.Request{Record: in.Record}
+			return s.result(s.write(in.File, false, actorOf(req, in.Actor), func(d *arec.Document, env ops.Env) (string, error) { return ops.Upsert(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "update", InputSchema: inputSchema[updateIn](single), Description: "Change records matching where. set replaces values (null removes the field); append adds to a list field (creating it). Never set and append the same field."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in updateIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
-			r := ops.Request{Type: in.Type, Where: in.Where, Set: in.Set, Append: in.Append, Expect: in.Expect,
+			r := ops.Request{Where: in.Where, Set: in.Set, Append: in.Append, Expect: in.Expect,
 				IncludeExpired: exp, IncludeSuperseded: sup}
-			return s.result(s.write(in.File, false, actorOf(req, in.Actor), func(d *rec.Document, env ops.Env) (string, error) { return ops.Update(d, r, env) }))
+			return s.result(s.write(in.File, false, actorOf(req, in.Actor), func(d *arec.Document, env ops.Env) (string, error) { return ops.Update(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "delete", InputSchema: inputSchema[deleteIn](single), Description: "Delete records matching where."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in deleteIn) (*sdk.CallToolResult, any, error) {
 			exp, sup := includes(in.Include)
-			r := ops.Request{Type: in.Type, Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup, Expect: in.Expect}
-			return s.result(s.write(in.File, false, "", func(d *rec.Document, env ops.Env) (string, error) { return ops.Delete(d, r, env) }))
+			r := ops.Request{Where: in.Where, IncludeExpired: exp, IncludeSuperseded: sup, Expect: in.Expect}
+			return s.result(s.write(in.File, false, "", func(d *arec.Document, env ops.Env) (string, error) { return ops.Delete(d, r, env) }))
 		})
 	sdk.AddTool(srv, &sdk.Tool{Name: "validate", InputSchema: inputSchema[describeIn](single), Description: "Check the file against its schema; lists problems with line numbers."},
 		func(ctx context.Context, req *sdk.CallToolRequest, in describeIn) (*sdk.CallToolResult, any, error) {
-			return s.result(s.read(in.File, func(d *rec.Document, env ops.Env) (string, error) { rep, _ := ops.Validate(d, env); return rep, nil }))
+			return s.result(s.read(in.File, func(d *arec.Document, env ops.Env) (string, error) { rep, _ := ops.Validate(d, env); return rep, nil }))
 		})
 	return srv
 }

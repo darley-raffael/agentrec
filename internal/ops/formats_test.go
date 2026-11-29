@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,11 +10,12 @@ import (
 
 func TestHumanFormats(t *testing.T) { // derivados-e-formatos RN-6 to RN-9
 	long := strings.Repeat("á", 60)
-	d := doc(t, "%rec: N\n%key: Id\n%type: Canal rec C\n\nId: 1\nTexto: "+long+"\nTags: a\nTags: b\n\nId: 22\nTexto: com | barra\nCanal: x\n\n%rec: C\n%key: Id\n\nId: x\nNome: Xis\n")
+	d := doc(t, "%agentrec 1\n%type N\n%key Id\n\n%field Id line\n%field Texto line\n%field Tags list line\n%field Canal ref\n  record: c.arec\n\nId: 1\nTexto: "+long+"\nTags:\n  - a\n  - b\n\nId: 22\nTexto: com | barra\nCanal: x\n")
+	dir := writeFiles(t, map[string]string{"c.arec": "%agentrec 1\n%type C\n%key Id\n\nId: x\nNome: Xis\n"})
+	e := fileEnv(filepath.Join(dir, "n.arec"))
 	q := func(req Request) string {
 		t.Helper()
-		req.Type = "N"
-		out, err := Query(d, req, env())
+		out, err := Query(d, req, e)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,29 +38,29 @@ func TestHumanFormats(t *testing.T) { // derivados-e-formatos RN-6 to RN-9
 	}
 	// CA-8: expand tables come after; aggregate table
 	got = q(Request{Format: "table", Width: 40, Fields: []string{"Id", "Canal"}, Expand: []string{"Canal"}})
-	if !strings.Contains(got, "\nC: 1 record\n\nId  Nome\n--  ----\nx   Xis\n") {
+	if !strings.Contains(got, "\nC@c.arec: 1 record\n\nId  Nome\n--  ----\nx   Xis\n") {
 		t.Fatalf("expand table:\n%s", got)
 	}
-	agg, err := Aggregate(d, Request{Type: "N", GroupBy: []string{"Tags"}, Format: "table", Width: 40}, env())
+	agg, err := Aggregate(d, Request{GroupBy: []string{"Tags"}, Format: "table", Width: 40}, env())
 	if err != nil || !strings.HasPrefix(agg, "N: 3 groups\n\nTags  count\n----  -----\na     1\n") {
 		t.Fatalf("aggregate table:\n%s %v", agg, err)
 	}
 	for _, wd := range []int{-1, 1, 2} {
-		_, err = Query(d, Request{Type: "N", Format: "recview", Width: wd}, env())
+		_, err = Query(d, Request{Format: "recview", Width: wd}, env())
 		mustErr(t, err, "width must be 0 (no limit) or at least 3")
 	}
 	// empty result without projection; md escapes backslash before |; tabs; header never cut
 	if got := q(Request{Format: "table", Width: 40, Where: []query.Cond{w("Id", "eq", "nada")}}); got != "N: 0 records\n" {
 		t.Fatalf("empty table: %q", got)
 	}
-	d2 := doc(t, "%rec: M\n\nValor: a\\|b\nTab: x\ty\n")
+	d2 := doc(t, "%agentrec 1\n%type M\n\nValor: a\\|b\nTab: x\ty\n")
 	if got, _ := Query(d2, Request{Format: "md"}, env()); !strings.Contains(got, `| a\\\|b | x	y |`) {
 		t.Fatalf("md backslash:\n%s", got)
 	}
 	if got, _ := Query(d2, Request{Format: "table", Width: 3}, env()); !strings.Contains(got, "Valor  Tab\n-----  ---\na\\…    x y\n") {
 		t.Fatalf("narrow table:\n%q", got)
 	}
-	if got, _ := Aggregate(d, Request{Type: "N", Format: "md"}, env()); got != "N: 1 group\n\n| count |\n|---|\n| 2 |\n" {
+	if got, _ := Aggregate(d, Request{Format: "md"}, env()); got != "N: 1 group\n\n| count |\n|---|\n| 2 |\n" {
 		t.Fatalf("aggregate md: %q", got)
 	}
 }

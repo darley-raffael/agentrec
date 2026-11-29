@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/schema"
 )
 
@@ -129,8 +129,8 @@ func ValueString(v any) string {
 type compiled struct {
 	field, op, value string
 	values           []string // in, nin
-	get              func(*rec.Block) []string
-	has              func(*rec.Block) bool
+	get              func(*arec.Block) []string
+	has              func(*arec.Block) bool
 	kind             string // number, date, bool, text
 	list             bool   // field is repeated (a list) in the data
 	num              float64
@@ -154,8 +154,8 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 		}
 		field := c.Field
 		cc := compiled{field: c.Field, op: c.Op, kind: s.Kind(c.Field), list: s.IsList(c.Field),
-			get: func(r *rec.Block) []string { return s.Values(r, field) },
-			has: func(r *rec.Block) bool { return s.Present(r, field) }}
+			get: func(r *arec.Block) []string { return s.Values(r, field) },
+			has: func(r *arec.Block) bool { return s.Present(r, field) }}
 		if c.Op == "missing" || c.Op == "present" {
 			f.conds = append(f.conds, cc)
 			continue
@@ -176,14 +176,17 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 			}
 			cc.value = ValueString(c.Value)
 		}
-		if t := s.Types[c.Field]; t != nil && t.Kind == "enum" && slices.Contains([]string{"eq", "ne", "in", "nin"}, c.Op) {
+		if cc.kind == "number" && c.Op != "in" && c.Op != "nin" {
+			cc.value = schema.CommaDecimal(cc.value) // formato-proprio RN-19: 72,5 means 72.5
+		}
+		if t := s.TypeOf(c.Field); t != nil && t.Kind == "enum" && slices.Contains([]string{"eq", "ne", "in", "nin"}, c.Op) {
 			check := cc.values
 			if c.Op == "eq" || c.Op == "ne" {
 				check = []string{cc.value}
 			}
 			for _, v := range check {
-				if !slices.Contains(t.Enum, v) {
-					return nil, fmt.Errorf("value %q is not allowed for %s; allowed: %s", v, c.Field, strings.Join(t.Enum, ", "))
+				if !t.Has(v) {
+					return nil, fmt.Errorf("value %q is not allowed for %s; allowed: %s", v, c.Field, strings.Join(t.EnumValues(), ", "))
 				}
 			}
 		}
@@ -193,7 +196,7 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 		case "gt", "gte", "lt", "lte":
 			switch cc.kind {
 			case "number":
-				n, ok := schema.ParseReal(cc.value)
+				n, ok := schema.ParseDecimal(cc.value)
 				if !ok {
 					if i, okI := schema.ParseInt(cc.value); okI {
 						n, ok = float64(i), true
@@ -204,9 +207,9 @@ func Compile(s *schema.Schema, conds []Cond) (*Filter, error) {
 				}
 				cc.num = n
 			case "date":
-				d, _, ok := schema.ParseDate(cc.value)
+				d, ok := schema.ParseTime(cc.value)
 				if !ok {
-					return nil, fmt.Errorf("%s is a date; use ISO 8601, e.g. 2026-12-31 or 2026-12-31T23:59:00-03:00", c.Field)
+					return nil, fmt.Errorf("%s is a date; use YYYY-MM-DD or a date and time with zone, e.g. 2026-12-31 or 2026-12-31T23:59:00-03:00", c.Field)
 				}
 				cc.date = d
 			}
@@ -261,7 +264,7 @@ func numberOf(v string) (float64, bool) {
 	if i, ok := schema.ParseInt(v); ok {
 		return float64(i), true
 	}
-	return schema.ParseReal(v)
+	return schema.ParseDecimal(v)
 }
 
 func (c compiled) equal(v string) bool { return c.equalTo(v, c.value) }
@@ -282,11 +285,13 @@ func (c compiled) equalTo(v, want string) bool {
 			return a == b
 		}
 	case "date":
-		a, _, ok1 := schema.ParseDate(v)
-		b, _, ok2 := schema.ParseDate(want)
+		a, ok1 := schema.ParseTime(v)
+		b, ok2 := schema.ParseTime(want)
 		if ok1 && ok2 {
 			return a.Equal(b)
 		}
+	case "enum":
+		return schema.NFC(v) == schema.NFC(want) // formato-proprio RN-16
 	}
 	return v == want
 }
@@ -316,7 +321,7 @@ func (c compiled) cmp(v string) (int, bool) {
 		}
 		return 0, true
 	case "date":
-		d, _, ok := schema.ParseDate(v)
+		d, ok := schema.ParseTime(v)
 		if !ok {
 			return 0, false
 		}
@@ -325,7 +330,7 @@ func (c compiled) cmp(v string) (int, bool) {
 	return strings.Compare(v, c.value), true
 }
 
-func (c compiled) match(r *rec.Block) bool {
+func (c compiled) match(r *arec.Block) bool {
 	vals := c.get(r)
 	switch c.op {
 	case "missing":
@@ -368,7 +373,7 @@ func (c compiled) match(r *rec.Block) bool {
 }
 
 // Match reports whether a record satisfies every condition.
-func (f *Filter) Match(r *rec.Block) bool {
+func (f *Filter) Match(r *arec.Block) bool {
 	for _, c := range f.conds {
 		if !c.match(r) {
 			return false
@@ -398,7 +403,7 @@ func ParseSort(s string) []SortKey {
 
 // Sort orders records (stable) by the given keys using each field's kind.
 // Records without the field go last.
-func Sort(s *schema.Schema, recs []*rec.Block, keys []SortKey) {
+func Sort(s *schema.Schema, recs []*arec.Block, keys []SortKey) {
 	sort.SliceStable(recs, func(i, j int) bool {
 		for _, k := range keys {
 			a, okA := first(s.Values(recs[i], k.Field))
@@ -444,8 +449,8 @@ func compareKind(kind, a, b string) int {
 			return 0
 		}
 	case "date":
-		x, _, ok1 := schema.ParseDate(a)
-		y, _, ok2 := schema.ParseDate(b)
+		x, ok1 := schema.ParseTime(a)
+		y, ok2 := schema.ParseTime(b)
 		if ok1 && ok2 {
 			return x.Compare(y)
 		}

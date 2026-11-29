@@ -13,12 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
 
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/ops"
-	"github.com/darley-raffael/agentrec/internal/rec"
 )
 
 // Options configure writes.
@@ -43,18 +44,29 @@ func userErr(format string, a ...any) error {
 func internal(err error) error { return &ops.Error{Code: ops.CodeInternal, Msg: err.Error()} }
 
 // LockPath is the lock file of a data file: a hidden file next to it
-// (".memoria.rec.lock"). It is kept after the write on purpose: deleting it
+// (".memoria.arec.lock"). It is kept after the write on purpose: deleting it
 // would let two writers hold locks on different files at the same time.
 func LockPath(path string) string {
 	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")
 }
 
-func parse(path string, data []byte) (*rec.Document, error) {
-	d, err := rec.Parse(data)
+// checkExt refuses files that are not .arec (formato-proprio RN-5).
+func checkExt(path string) error {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".arec":
+		return nil
+	case ".rec":
+		return userErr("%s is a recfile; agentrec now uses .arec files: convert it with 'agentrec import %s -o %s'", path, path, strings.TrimSuffix(path, filepath.Ext(path))+".arec")
+	}
+	return userErr("%s: agentrec files use the .arec extension (to convert CSV, JSON or a recfile, use 'agentrec import')", path)
+}
+
+func parse(path string, data []byte) (*arec.Document, error) {
+	d, err := arec.Parse(data)
 	if err != nil {
-		var se *rec.SyntaxError
-		if errors.As(err, &se) {
-			return nil, userErr("%s: syntax error at line %d: %s", filepath.Base(path), se.Line, se.Msg)
+		var fe *arec.FormatError
+		if errors.As(err, &fe) {
+			return nil, userErr("%s: %s", filepath.Base(path), fe.Msg)
 		}
 		return nil, internal(err)
 	}
@@ -63,7 +75,10 @@ func parse(path string, data []byte) (*rec.Document, error) {
 
 // Read loads and parses a file for read-only operations. Each call reads the
 // current content (RN-27).
-func Read(path string) (*rec.Document, error) {
+func Read(path string) (*arec.Document, error) {
+	if err := checkExt(path); err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, userErr("file %s does not exist", path)
@@ -75,8 +90,11 @@ func Read(path string) (*rec.Document, error) {
 }
 
 // Write applies fn to the document under the file lock and saves the result.
-// When create is true a missing file is treated as empty.
-func Write(path string, create bool, opts Options, fn func(*rec.Document) (string, error)) (string, error) {
+// When create is true a missing file starts as "%agentrec 1" without schema.
+func Write(path string, create bool, opts Options, fn func(*arec.Document) (string, error)) (string, error) {
+	if err := checkExt(path); err != nil {
+		return "", err
+	}
 	if opts.LockTimeout <= 0 {
 		opts.LockTimeout = 5 * time.Second
 		if v, err := time.ParseDuration(os.Getenv("AGENTREC_LOCK_TIMEOUT")); err == nil && v > 0 {
@@ -107,9 +125,13 @@ func Write(path string, create bool, opts Options, fn func(*rec.Document) (strin
 	case err != nil:
 		return "", internal(err)
 	}
-	d, err := parse(path, old)
-	if err != nil {
-		return "", err
+	var d *arec.Document
+	if exists {
+		if d, err = parse(path, old); err != nil {
+			return "", err
+		}
+	} else {
+		d = arec.New()
 	}
 	out, err := fn(d)
 	if err != nil {
@@ -122,7 +144,7 @@ func Write(path string, create bool, opts Options, fn func(*rec.Document) (strin
 	if afterApply != nil {
 		afterApply(path)
 	}
-	// RN-30: detect edits made while we were working (editors ignore the lock).
+	// detect edits made while we were working (editors ignore the lock)
 	cur, err := os.ReadFile(path)
 	switch {
 	case exists && err != nil:

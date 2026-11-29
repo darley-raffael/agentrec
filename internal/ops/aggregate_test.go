@@ -7,26 +7,34 @@ import (
 	"github.com/darley-raffael/agentrec/internal/query"
 )
 
-const readings = `%rec: Leitura
-%key: Id
-%type: Ficaram real
-%type: Views int
-%type: Data date
+const readings = `%agentrec 1
+%type Leitura
+%key Id
+
+%field Id line
+%field Canal line
+%field Ficaram decimal
+%field Views int
+%field Data date
+%field Tags list line
+%field Texto line
 
 Id: C1
 Canal: imensitude
 Ficaram: 1
 Views: 10
 Data: 2026-11-20
-Tags: infra
-Tags: dados
+Tags:
+  - infra
+  - dados
 
 Id: C2
 Canal: imensitude
 Ficaram: 2
 Views: 5
 Data: 2026-11-25
-Tags: infra
+Tags:
+  - infra
 
 Id: C3
 Canal: imensitude
@@ -120,21 +128,21 @@ func TestAggregateReviewFixes(t *testing.T) {
 		}
 		return out
 	}
-	// NaN/Inf are unreadable, JSON stays valid
-	if got := run("%rec: R\n\nV: 1\n\nV: +Inf\n", Request{Metrics: []string{"sum:V", "max:V"}, Format: "json"}); !strings.Contains(got, `"sum(V)": 1`) || !strings.Contains(got, `"max(V)": 1`) {
+	// Inf is not a decimal: unreadable and skipped, JSON stays valid
+	if got := run("%agentrec 1\n%type R\n\n%field V decimal\n\nV: 1\n\nV: +Inf\n", Request{Metrics: []string{"sum:V", "max:V"}, Format: "json"}); !strings.Contains(got, `"sum(V)": 1`) || !strings.Contains(got, `"max(V)": 1`) {
 		t.Fatalf("inf/nan:\n%s", got)
 	}
 	// exact integer sum; max keeps the stored value
-	got := run("%rec: R\n%type: V int\n\nV: 9007199254740993\n\nV: 2\n", Request{Metrics: []string{"sum:V", "max:V"}, Format: "json"})
+	got := run("%agentrec 1\n%type R\n\n%field V int\n\nV: 9007199254740993\n\nV: 2\n", Request{Metrics: []string{"sum:V", "max:V"}, Format: "json"})
 	if !strings.Contains(got, `"sum(V)": 9007199254740995`) || !strings.Contains(got, `"max(V)": 9007199254740993`) {
 		t.Fatalf("big ints:\n%s", got)
 	}
 	// float sum without binary noise
-	if got := run("%rec: R\n%type: V real\n\nV: 0.1\n\nV: 0.2\n", Request{Metrics: []string{"sum:V"}}); got != "R[1]{sum(V)}\n0.3\n" {
+	if got := run("%agentrec 1\n%type R\n\n%field V decimal\n\nV: 0.1\n\nV: 0.2\n", Request{Metrics: []string{"sum:V"}}); got != "R[1]{sum(V)}\n0.3\n" {
 		t.Fatalf("float sum: %q", got)
 	}
 	// numeric group values group by value; empty text metric is null in JSON
-	body := "%rec: R\n%type: G int\n\nG: 01\nN: b\n\nG: 1\nN: a\n\nG: 2\n"
+	body := "%agentrec 1\n%type R\n\n%field G int\n%field N line\n\nG: 01\nN: b\n\nG: 1\nN: a\n\nG: 2\n"
 	if got := run(body, Request{GroupBy: []string{"G"}, Metrics: []string{"count", "min:N"}}); got != "R[2]{G|count|min(N)}\n01|2|a\n2|1|\n" {
 		t.Fatalf("numeric groups: %q", got)
 	}
@@ -146,7 +154,7 @@ func TestAggregateReviewFixes(t *testing.T) {
 		t.Fatalf("sort group desc: %q", got)
 	}
 	// RN-2 with a field inferred as numeric (no %type)
-	if got := run("%rec: R\n\nV: 2\n\nV: 3\n", Request{Metrics: []string{"avg:V"}}); got != "R[1]{avg(V)}\n2.5\n" {
+	if got := run("%agentrec 1\n%type R\n\nV: 2\n\nV: 3\n", Request{Metrics: []string{"avg:V"}}); got != "R[1]{avg(V)}\n2.5\n" {
 		t.Fatalf("inferred numeric: %q", got)
 	}
 }

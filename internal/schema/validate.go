@@ -2,18 +2,19 @@ package schema
 
 import (
 	"fmt"
-	"slices"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 )
 
 // Issue is a validation problem.
 type Issue struct {
 	Line    int
 	Type    string
-	Record  string // key value, or "" for descriptor/set-level issues
+	Record  string // key value, or "" for header-level issues
 	Field   string
 	Rule    string
 	Msg     string
@@ -46,14 +47,14 @@ func (i Issue) String() string {
 }
 
 // Identity identifies an issue independently of line numbers, so that issues
-// before and after an edit can be compared (RN-7 all-or-nothing).
+// before and after an edit can be compared (all-or-nothing writes).
 func (i Issue) Identity() string {
 	return strings.Join([]string{i.Type, i.ident, i.Field, i.Rule, i.Msg}, "\x00")
 }
 
 // RecordLabel returns how a record is named in messages: its key value, or
-// "at line N".
-func RecordLabel(s *Schema, r *rec.Block) string {
+// "(record at line N)".
+func RecordLabel(s *Schema, r *arec.Block) string {
 	if s.Key != "" {
 		if v, ok := r.Get(s.Key); ok {
 			return v
@@ -65,19 +66,18 @@ func RecordLabel(s *Schema, r *rec.Block) string {
 	return "(new record)"
 }
 
-func recordIdent(r *rec.Block) string {
+func recordIdent(r *arec.Block) string {
 	var sb strings.Builder
 	for _, f := range r.Fields() {
-		sb.WriteString(f.Name + "\x01" + f.Value + "\x02")
+		sb.WriteString(f.Name + "\x01" + strings.Join(f.Values(), "\x03") + "\x02")
 	}
 	return sb.String()
 }
 
-// Result holds the validation of a whole document.
+// Result holds the validation of a document.
 type Result struct {
-	Issues  []Issue
-	Schemas map[string]*Schema
-	Sets    []*rec.RecordSet
+	Issues []Issue
+	Schema *Schema
 }
 
 // Errors returns only the non-warning issues.
@@ -91,196 +91,304 @@ func (r *Result) Errors() []Issue {
 	return out
 }
 
-// Resolver returns the schema and the (normalized) keys of a record type in
-// another file, for %agentrec_ref; ok is false when the file or the type
+// Resolver returns the schema and the (normalized) keys of the records of
+// another .arec file (record targets, RN-24); path is the target as
+// written, relative to the file being validated. ok is false when the file
 // cannot be read, and msg then says why.
-type Resolver func(ref ExtRef) (s *Schema, keys map[string]bool, msg string, ok bool)
+type Resolver func(path string) (s *Schema, keys map[string]bool, msg string, ok bool)
 
-// Validate checks the whole document (RN-6, RN-8, RN-24..26). References to
-// other files are reported as not checked.
-func Validate(d *rec.Document) *Result { return ValidateWith(d, nil) }
+// Validate checks the document without resolving references to other
+// files (they are reported as not checked).
+func Validate(d *arec.Document, path string) *Result { return ValidateWith(d, path, nil) }
 
-// ValidateWith is Validate with a resolver for references to other files
-// (consultas-e-referencias RN-11).
-func ValidateWith(d *rec.Document, ext Resolver) *Result {
-	res := &Result{Schemas: map[string]*Schema{}, Sets: d.Sets()}
-	keys := map[string]map[string]bool{}
-	for _, set := range res.Sets {
-		s := Compile(set)
-		res.Schemas[set.Name] = s
-		res.Issues = append(res.Issues, s.Issues...)
-		if s.Key != "" {
-			ks := map[string]bool{}
-			for _, r := range set.Records {
-				if v, ok := r.Get(s.Key); ok {
-					ks[s.KeyNorm(v)] = true
-				}
-			}
-			keys[set.Name] = ks
-		}
+// ValidateWith checks the whole document: syntax, header and records.
+func ValidateWith(d *arec.Document, path string, ext Resolver) *Result {
+	s := Compile(d, path)
+	res := &Result{Schema: s}
+	for _, e := range d.Issues {
+		res.Issues = append(res.Issues, Issue{Line: e.Line, Type: s.Name, Rule: "syntax", Msg: e.Msg})
 	}
-	for _, set := range res.Sets {
-		s := res.Schemas[set.Name]
-		res.Issues = append(res.Issues, validateSet(s, set, keys, res.Schemas)...)
-		res.Issues = append(res.Issues, validateExtRefs(s, set, ext)...)
-	}
+	res.Issues = append(res.Issues, s.Issues...)
+	res.Issues = append(res.Issues, validateRecords(s, d.Records(), ext)...)
 	return res
 }
 
-func validateSet(s *Schema, set *rec.RecordSet, keys map[string]map[string]bool, schemas map[string]*Schema) []Issue {
-	var out []Issue
-	add := func(r *rec.Block, field, rule, msg string, warning bool) {
-		i := Issue{Type: s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning}
-		if r != nil {
-			i.Line, i.Record, i.ident = r.Line, RecordLabel(s, r), recordIdent(r)
+type validator struct {
+	s   *Schema
+	out []Issue
+}
+
+func (v *validator) add(r *arec.Block, field, rule, msg string, warning bool, line int) {
+	i := Issue{Type: v.s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning, Line: line}
+	if r != nil {
+		i.Record, i.ident = RecordLabel(v.s, r), recordIdent(r)
+		if i.Line == 0 {
+			i.Line = r.Line
 			if field != "" {
-				i.Line = r.FieldLine(field, nil)
+				i.Line = r.FieldLine(field)
 			}
-		} else {
-			i.Line = s.line
-		}
-		out = append(out, i)
-	}
-	allowed := map[string]bool{}
-	if len(s.Allowed) > 0 {
-		for _, n := range slices.Concat(s.Allowed, s.Mandatory, []string{s.Key}) {
-			allowed[n] = true
 		}
 	}
-	singularSeen := map[string]map[string]bool{}
+	v.out = append(v.out, i)
+}
+
+func validateRecords(s *Schema, recs []*arec.Block, ext Resolver) []Issue {
+	v := &validator{s: s}
+	keys := map[string]bool{}
 	keySeen := map[string]bool{}
-	for _, r := range set.Records {
-		count := map[string]int{}
-		for _, f := range r.Fields() {
-			count[f.Name]++
-		}
+	uniqueSeen := map[string]map[string]bool{}
+	for _, r := range recs {
 		if s.Key != "" {
-			switch count[s.Key] {
-			case 0:
-				add(r, s.Key, "%key", "key field is missing", false)
-			case 1:
-				v, _ := r.Get(s.Key)
-				if keySeen[s.KeyNorm(v)] {
-					add(r, s.Key, "%key", fmt.Sprintf("duplicate key %q", v), false)
-				}
-				keySeen[s.KeyNorm(v)] = true
-			default:
-				add(r, s.Key, "%key", "key field appears more than once", false)
+			k, ok := r.Get(s.Key)
+			switch {
+			case !ok:
+				v.add(r, s.Key, "%key", "key field is missing", false, 0)
+			case keySeen[s.KeyNorm(k)]:
+				v.add(r, s.Key, "%key", fmt.Sprintf("duplicate key %q", k), false, 0)
+			}
+			if ok {
+				keySeen[s.KeyNorm(k)] = true
+				keys[s.KeyNorm(k)] = true
 			}
 		}
-		for name := range count {
-			if d, ok := s.Derived[name]; ok {
-				add(r, name, "%agentrec_derive", fmt.Sprintf("derived from %s and must not be stored; remove it with update --unset %s", d.Source, name), false)
-			}
-		}
-		for name, d := range s.Derived { // a declared type is checked on the computed values
-			t := s.Types[name]
-			if t == nil {
-				continue
-			}
-			for _, v := range s.derive(r, d) {
-				if msg, _ := t.Check(v); msg != "" {
-					add(r, d.Source, "%agentrec_derive", fmt.Sprintf("derived field %s: %s", name, msg), true)
-				}
-			}
-		}
-		for _, m := range s.Mandatory {
-			if s.Derived[m].Re != nil {
-				continue // a mandatory derived field is computed, not stored
-			}
-			if count[m] == 0 {
-				add(r, m, "%mandatory", "mandatory field is missing", false)
-			}
-		}
-		for _, p := range s.Prohibit {
-			if count[p] > 0 {
-				add(r, p, "%prohibit", "field is prohibited in this type", false)
-			}
-		}
-		for _, u := range s.Unique {
-			if count[u] > 1 {
-				add(r, u, "%unique", "field must appear at most once in a record", false)
-			}
-		}
-		if len(allowed) > 0 {
-			for name := range count {
-				if !allowed[name] {
-					add(r, name, "%allowed", "field is not in %allowed: "+strings.Join(s.Allowed, ", "), false)
-				}
+		for _, m := range r.Meta {
+			if _, ok := ParseDateTime(m.At); !ok {
+				v.add(r, "@"+m.Name, "provenance", fmt.Sprintf("@%s: %q is not a date and time with time zone", m.Name, m.At), false, m.Line)
 			}
 		}
 		for _, f := range r.Fields() {
-			items := []string{f.Value}
-			if sep := s.Lists[f.Name]; sep != "" {
-				items = SplitList(f.Value, sep) // checked item by item (listas-e-objetos D-5)
+			v.checkField(r, f, uniqueSeen)
+		}
+		for _, f := range s.Fields {
+			if f.Required && f.Derive == nil {
+				if _, ok := r.Field(f.Name); !ok {
+					v.add(r, f.Name, "required", "required field is missing", false, 0)
+				}
 			}
-			for _, v := range items {
-				t := s.Types[f.Name]
-				if t == nil {
-					break
-				}
-				if msg, warn := t.Check(v); msg != "" {
-					add(r, f.Name, "%type", msg, warn)
-				}
-				if t.Kind == "rec" {
-					ks, ok := keys[t.Ref]
-					switch {
-					case !ok:
-						add(r, f.Name, "%type", fmt.Sprintf("reference not checked: type %s does not exist or has no %%key", t.Ref), true)
-					case !ks[schemas[t.Ref].KeyNorm(v)]:
-						add(r, f.Name, "%type", fmt.Sprintf("%s %q does not exist", t.Ref, v), false)
+			if f.Derive != nil {
+				for _, val := range s.derive(r, f.Derive) {
+					if msg := f.Type.Check(val); msg != "" {
+						v.add(r, f.Derive.Source, "derive", fmt.Sprintf("derived field %s: %s", f.Name, msg), true, 0)
 					}
 				}
 			}
-			if slices.Contains(s.Singular, f.Name) {
-				if singularSeen[f.Name] == nil {
-					singularSeen[f.Name] = map[string]bool{}
-				}
-				if singularSeen[f.Name][f.Value] {
-					add(r, f.Name, "%singular", fmt.Sprintf("value %q is already used by another record", f.Value), false)
-				}
-				singularSeen[f.Name][f.Value] = true
-			}
-		}
-		if v, ok := r.Get(s.Agent.Expires); ok {
-			if _, zone, okd := ParseDate(v); !okd || !zone {
-				add(r, s.Agent.Expires, "expires", fmt.Sprintf("expiration %q must be a date and time with time zone, e.g. 2026-12-31T23:59:00-03:00", v), false)
-			}
 		}
 	}
-	if s.Size != nil && !s.Size.ok(len(set.Records)) {
-		add(nil, "", "%size", fmt.Sprintf("type has %d records; %%size requires %s %d", len(set.Records), s.Size.Op, s.Size.N), false)
-	}
-	out = append(out, validateSupersedes(s, set, keys[s.Name], add)...)
-	return out
+	v.checkRefs(recs, keys, ext)
+	v.checkSupersedes(recs, keys)
+	return v.out
 }
 
-func validateSupersedes(s *Schema, set *rec.RecordSet, keys map[string]bool,
-	add func(*rec.Block, string, string, string, bool)) []Issue {
-	field := s.Agent.Supersedes
-	next := map[string][]string{}
-	byKey := map[string]*rec.Block{}
-	for _, r := range set.Records {
-		targets := s.Values(r, field)
-		if len(targets) == 0 {
+func (v *validator) checkField(r *arec.Block, f arec.Field, uniqueSeen map[string]map[string]bool) {
+	s := v.s
+	def := s.Def(f.Name)
+	if def == nil {
+		if !s.Open {
+			v.add(r, f.Name, "field", fmt.Sprintf("%s is not declared; declare it with '%%field %s TYPE' or remove it", f.Name, f.Name), false, 0)
+		}
+		return
+	}
+	if def.Derive != nil {
+		v.add(r, f.Name, "derive", fmt.Sprintf("derived from %s and must not be stored; remove it with update --unset %s", def.Derive.Source, f.Name), false, 0)
+		return
+	}
+	if f.List && !def.List {
+		v.add(r, f.Name, "field", fmt.Sprintf("%s is not a list; write it as '%s: value'", f.Name, f.Name), false, 0)
+		return
+	}
+	for i, val := range f.Values() {
+		line := r.ItemLine(f.Name, i)
+		if def.List && val == "" {
+			v.add(r, f.Name, "list", "empty list item (it is dropped on the next write)", true, line)
 			continue
 		}
-		if s.Key == "" {
-			add(r, field, "supersedes", "supersedes not checked: the type has no %key", true)
+		if msg := def.Type.Check(val); msg != "" {
+			v.add(r, f.Name, "type", msg, false, line)
+		}
+		if def.Unique {
+			if uniqueSeen[f.Name] == nil {
+				uniqueSeen[f.Name] = map[string]bool{}
+			}
+			if uniqueSeen[f.Name][val] {
+				v.add(r, f.Name, "unique", fmt.Sprintf("value %q is already used by another record", val), false, line)
+			}
+			uniqueSeen[f.Name][val] = true
+		}
+	}
+}
+
+// fileTarget resolves the file a value points to; ok is false when the
+// value cannot be used in a path (RN-24).
+func (v *validator) fileTarget(pattern, val string) (string, string, bool) {
+	if val == "" {
+		return "", "empty value", false
+	}
+	clean := filepath.ToSlash(val)
+	if filepath.IsAbs(val) || strings.HasPrefix(clean, "/") || filepath.VolumeName(val) != "" {
+		return "", fmt.Sprintf("%q is an absolute path; the pattern decides the folder", val), false
+	}
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == ".." {
+			return "", fmt.Sprintf("%q leaves the folder of the pattern (..)", val), false
+		}
+	}
+	p := strings.ReplaceAll(pattern, "{}", val)
+	if !filepath.IsAbs(p) && v.s.Path != "" {
+		p = filepath.Join(filepath.Dir(v.s.Path), p)
+	}
+	return p, "", true
+}
+
+type refCheck struct {
+	keys map[string]bool
+	sc   *Schema
+	msg  string // not checked: why
+}
+
+func (v *validator) checkRefs(recs []*arec.Block, ownKeys map[string]bool, ext Resolver) {
+	s := v.s
+	targets := map[string]*refCheck{}
+	resolve := func(t Target) *refCheck {
+		if rc, ok := targets[t.Path]; ok {
+			return rc
+		}
+		rc := &refCheck{}
+		switch {
+		case s.Path != "" && samePath(filepath.Join(filepath.Dir(s.Path), t.Path), s.Path):
+			rc.keys, rc.sc = ownKeys, s
+			if s.Key == "" {
+				rc.keys, rc.msg = nil, "this file has no %key"
+			}
+		case ext == nil:
+			rc.msg = "no file context"
+		default:
+			sc, keys, msg, ok := ext(t.Path)
+			if ok {
+				rc.sc, rc.keys = sc, keys
+			} else {
+				rc.msg = msg
+			}
+		}
+		targets[t.Path] = rc
+		return rc
+	}
+	for _, f := range s.Fields {
+		if len(f.Targets) == 0 || f.Role == RoleSupersedes {
+			continue
+		}
+		var unchecked []string
+		for _, t := range f.Targets {
+			switch {
+			case t.Kind == "record":
+				if rc := resolve(t); rc.keys == nil {
+					unchecked = append(unchecked, fmt.Sprintf("%s: %s", t.Path, rc.msg))
+				}
+			case s.Path == "":
+				unchecked = append(unchecked, fmt.Sprintf("%s: no file context", t.Path))
+			}
+		}
+		if len(unchecked) > 0 && len(recs) > 0 {
+			v.add(nil, f.Name, "ref", "references not checked: "+strings.Join(unchecked, "; "), true, f.Line)
+		}
+		for _, r := range recs {
+			fld, ok := r.Field(f.Name)
+			if !ok || fld.List && !f.List {
+				continue
+			}
+			for i, val := range fld.Values() {
+				if val == "" && f.List {
+					continue
+				}
+				ok, why, skip := v.matchTargets(f, val, resolve)
+				if ok || skip {
+					continue
+				}
+				v.add(r, f.Name, "ref", why, f.Warn, r.ItemLine(f.Name, i))
+			}
+		}
+	}
+}
+
+// matchTargets checks one value against the destinations of a field: valid
+// when it matches any of them. skip is true when no destination could be
+// checked (the warning about it is given once per field).
+func (v *validator) matchTargets(f *FieldDef, val string, resolve func(Target) *refCheck) (ok bool, why string, skip bool) {
+	var whys []string
+	checked := false
+	for _, t := range f.Targets {
+		switch t.Kind {
+		case "record":
+			rc := resolve(t)
+			if rc.keys == nil {
+				continue
+			}
+			checked = true
+			if rc.keys[rc.sc.KeyNorm(val)] {
+				return true, "", false
+			}
+			whys = append(whys, fmt.Sprintf("%q does not exist in %s", val, t.Path))
+		case "file":
+			if v.s.Path == "" {
+				continue // no file context: not checked
+			}
+			checked = true
+			p, bad, okPath := v.fileTarget(t.Path, val)
+			if !okPath {
+				whys = append(whys, bad)
+				continue
+			}
+			if _, err := os.Stat(p); err == nil {
+				return true, "", false
+			}
+			whys = append(whys, fmt.Sprintf("file %s does not exist", strings.ReplaceAll(t.Path, "{}", val)))
+		}
+	}
+	if !checked {
+		return false, "", true
+	}
+	return false, strings.Join(whys, ", and "), false
+}
+
+func samePath(a, b string) bool {
+	ca, cb := canonical(a), canonical(b)
+	return ca == cb
+}
+
+func canonical(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return filepath.Clean(p)
+}
+
+func (v *validator) checkSupersedes(recs []*arec.Block, keys map[string]bool) {
+	s := v.s
+	field := s.Supersedes
+	if field == "" {
+		return
+	}
+	next := map[string][]string{}
+	for _, r := range recs {
+		targets := s.Values(r, field)
+		if len(targets) == 0 || s.Key == "" {
 			continue
 		}
 		k, _ := r.Get(s.Key)
 		k = s.KeyNorm(k)
-		byKey[k] = r
-		for _, target := range targets {
-			if !keys[s.KeyNorm(target)] {
-				add(r, field, "supersedes", fmt.Sprintf("superseded record %q does not exist", target), false)
-				continue
+		for i, target := range targets {
+			switch {
+			case s.KeyNorm(target) == k:
+				v.add(r, field, "supersedes", "a record cannot supersede itself", false, r.ItemLine(field, i))
+			case !keys[s.KeyNorm(target)]:
+				v.add(r, field, "supersedes", fmt.Sprintf("superseded record %q does not exist", target), false, r.ItemLine(field, i))
+			default:
+				next[k] = append(next[k], s.KeyNorm(target))
 			}
-			next[k] = append(next[k], s.KeyNorm(target))
 		}
 	}
-	// cycle detection (DFS with colors), reported once per cycle entry point
 	const (
 		white = iota
 		grey
@@ -303,6 +411,12 @@ func validateSupersedes(s *Schema, set *rec.RecordSet, keys map[string]bool,
 		color[k] = black
 		return ""
 	}
+	byKey := map[string]*arec.Block{}
+	for _, r := range recs {
+		if k, ok := r.Get(s.Key); ok {
+			byKey[s.KeyNorm(k)] = r
+		}
+	}
 	starts := make([]string, 0, len(next))
 	for k := range next {
 		starts = append(starts, k)
@@ -311,73 +425,8 @@ func validateSupersedes(s *Schema, set *rec.RecordSet, keys map[string]bool,
 	for _, k := range starts {
 		if color[k] == white {
 			if c := visit(k); c != "" {
-				add(byKey[k], field, "supersedes", fmt.Sprintf("supersedes cycle involving %q", c), false)
+				v.add(byKey[k], field, "supersedes", fmt.Sprintf("supersedes cycle involving %q", c), false, 0)
 			}
 		}
 	}
-	return nil
-}
-
-// validateExtRefs checks %agentrec_ref fields against the other file.
-func validateExtRefs(s *Schema, set *rec.RecordSet, ext Resolver) []Issue {
-	var out []Issue
-	for _, field := range sortedRefFields(s) {
-		ref := s.Refs[field]
-		var (
-			ts   *Schema
-			keys map[string]bool
-			msg  = "no file context"
-			ok   bool
-		)
-		if ext != nil {
-			ts, keys, msg, ok = ext(ref)
-		}
-		if !ok {
-			if len(set.Records) > 0 {
-				out = append(out, Issue{Type: s.Name, Field: field, Rule: "%agentrec_ref", Line: s.line, Warning: true,
-					Msg: fmt.Sprintf("references to %s not checked: %s", ref.File, msg)})
-			}
-			continue
-		}
-		for _, r := range set.Records {
-			seen := map[string]int{}
-			for _, v := range s.Values(r, field) {
-				seen[v]++
-				line := nthLine(r, field, v, seen[v]) // the item's own line
-				if line == r.Line {
-					line = r.FieldLine(field, nil) // one-line list: the line of the field
-				}
-				i := Issue{Type: s.Name, Field: field, Rule: "%agentrec_ref", Line: line,
-					Record: RecordLabel(s, r), ident: recordIdent(r)}
-				if !keys[ts.KeyNorm(v)] {
-					i.Msg = fmt.Sprintf("%s %q does not exist in %s", ts.Name, v, ref.File)
-					i.Warning = ref.Warn
-					out = append(out, i)
-				}
-			}
-		}
-	}
-	return out
-}
-
-func sortedRefFields(s *Schema) []string {
-	var out []string
-	for f := range s.Refs {
-		out = append(out, f)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// nthLine is the line of the n-th entry of field with value v, or the record
-// line when there is none (a one-line list item).
-func nthLine(r *rec.Block, field, v string, n int) int {
-	for _, e := range r.Entries {
-		if !e.IsComment && e.Field.Name == field && e.Field.Value == v && e.Line > 0 {
-			if n--; n == 0 {
-				return e.Line
-			}
-		}
-	}
-	return r.Line
 }

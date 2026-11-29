@@ -1,0 +1,51 @@
+%agentrec 1
+%type Task
+%key Id
+
+%field Id line
+%field Title line required
+%field Status enum
+  values:
+    pending
+    done: finished
+%field Points int
+%field Due date
+%field Owner ref
+  record: people.arec
+%field Code line unique
+%field Mail email
+%field Until datetime
+  role: expires
+%field Tags list line
+
+Id: t1
+Title: Write spec
+Status: pending
+Points: 5
+Owner: ana
+Code: ABC
+
+Id: t1
+Title: Duplicate key
+Status: doing
+Points: 2.5
+Owner: zeca
+Code: ABC
+Mail: not-an-email
+Due: Tue, 27 Nov 2026
+Extra: not declared
+
+Id: t3
+Status: done
+Until: 2026-12-31
+Tags: um item
+Title:
+  - lista
+
+Id: t4
+Title: Ok
+Until: 2026-12-31T23:00:00-03:00
+Tags:
+  - a
+  -
+@created: ontem agent:x

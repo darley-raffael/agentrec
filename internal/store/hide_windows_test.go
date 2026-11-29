@@ -5,12 +5,12 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 )
 
 func TestLockFileHiddenAttribute(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "memoria.rec")
-	if _, err := Write(p, true, Options{}, func(d *rec.Document) (string, error) { return "", nil }); err != nil {
+	p := filepath.Join(t.TempDir(), "memoria.arec")
+	if _, err := Write(p, true, Options{}, func(d *arec.Document) (string, error) { return "", nil }); err != nil {
 		t.Fatal(err)
 	}
 	ptr, _ := syscall.UTF16PtrFromString(LockPath(p))

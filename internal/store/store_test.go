@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/ops"
-	"github.com/darley-raffael/agentrec/internal/rec"
 )
 
 var env = ops.Env{Actor: "test", Now: func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }}
 
 func insert(path, id string) (string, error) {
-	return Write(path, true, Options{}, func(d *rec.Document) (string, error) {
-		return ops.Insert(d, ops.Request{Type: "Note", Record: map[string]any{"Id": id}}, env)
+	return Write(path, true, Options{}, func(d *arec.Document) (string, error) {
+		return ops.Insert(d, ops.Request{Record: map[string]any{"Id": id}}, env)
 	})
 }
 
@@ -32,7 +32,7 @@ func code(err error) int {
 }
 
 func TestCreateAndRead(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "n.rec")
+	p := filepath.Join(t.TempDir(), "n.arec")
 	if _, err := Read(p); code(err) != ops.CodeUser {
 		t.Fatalf("missing file: %v", err)
 	}
@@ -40,13 +40,13 @@ func TestCreateAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, err := Read(p)
-	if err != nil || len(d.Sets()[0].Records) != 1 {
+	if err != nil || len(d.Records()) != 1 {
 		t.Fatal(err)
 	}
 }
 
 func TestInterruptedWriteKeepsOriginal(t *testing.T) { // RN-28
-	p := filepath.Join(t.TempDir(), "n.rec")
+	p := filepath.Join(t.TempDir(), "n.arec")
 	_, _ = insert(p, "1")
 	before, _ := os.ReadFile(p)
 	beforeRename = func() error { return fmt.Errorf("simulated crash") }
@@ -67,7 +67,7 @@ func TestInterruptedWriteKeepsOriginal(t *testing.T) { // RN-28
 }
 
 func TestConflict(t *testing.T) { // RN-30
-	p := filepath.Join(t.TempDir(), "n.rec")
+	p := filepath.Join(t.TempDir(), "n.arec")
 	_, _ = insert(p, "1")
 	afterApply = func(path string) {
 		f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
@@ -86,19 +86,19 @@ func TestConflict(t *testing.T) { // RN-30
 }
 
 func TestLockTimeout(t *testing.T) { // RN-29
-	p := filepath.Join(t.TempDir(), "n.rec")
+	p := filepath.Join(t.TempDir(), "n.arec")
 	_, _ = insert(p, "1")
 	release := make(chan struct{})
 	started := make(chan struct{})
 	go func() {
-		_, _ = Write(p, false, Options{}, func(d *rec.Document) (string, error) {
+		_, _ = Write(p, false, Options{}, func(d *arec.Document) (string, error) {
 			close(started)
 			<-release
 			return "", nil
 		})
 	}()
 	<-started
-	_, err := Write(p, false, Options{LockTimeout: 100 * time.Millisecond}, func(*rec.Document) (string, error) { return "", nil })
+	_, err := Write(p, false, Options{LockTimeout: 100 * time.Millisecond}, func(*arec.Document) (string, error) { return "", nil })
 	close(release)
 	if code(err) != ops.CodeConflict || !strings.Contains(err.Error(), "locked") {
 		t.Fatalf("want lock conflict, got %v", err)
@@ -106,7 +106,7 @@ func TestLockTimeout(t *testing.T) { // RN-29
 }
 
 func TestConcurrentInserts(t *testing.T) { // CA-18 (in-process; the CLI test uses processes)
-	p := filepath.Join(t.TempDir(), "n.rec")
+	p := filepath.Join(t.TempDir(), "n.arec")
 	var wg sync.WaitGroup
 	errs := make(chan error, 20)
 	for i := range 20 {
@@ -127,7 +127,7 @@ func TestConcurrentInserts(t *testing.T) { // CA-18 (in-process; the CLI test us
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(d.Sets()[0].Records); n != 20 {
+	if n := len(d.Records()); n != 20 {
 		t.Fatalf("got %d records", n)
 	}
 	if rep, ok := ops.Validate(d, ops.Env{}); !ok {
@@ -136,8 +136,8 @@ func TestConcurrentInserts(t *testing.T) { // CA-18 (in-process; the CLI test us
 }
 
 func TestCRLFPreserved(t *testing.T) { // CA-4
-	p := filepath.Join(t.TempDir(), "n.rec")
-	_ = os.WriteFile(p, []byte("%rec: Note\r\n\r\nId: 1\r\n"), 0o600)
+	p := filepath.Join(t.TempDir(), "n.arec")
+	_ = os.WriteFile(p, []byte("%agentrec 1\r\n%type Note\r\n\r\nId: 1\r\n"), 0o600)
 	if _, err := insert(p, "2"); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestCRLFPreserved(t *testing.T) { // CA-4
 	if st, _ := os.Stat(p); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("permissions not preserved: %v", st.Mode())
 	}
-	q := filepath.Join(t.TempDir(), "new.rec")
+	q := filepath.Join(t.TempDir(), "new.arec")
 	_, _ = insert(q, "1")
 	data, _ = os.ReadFile(q)
 	if strings.Contains(string(data), "\r") {
@@ -157,25 +157,39 @@ func TestCRLFPreserved(t *testing.T) { // CA-4
 	}
 }
 
-func TestSyntaxErrorBlocksWrite(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "n.rec")
-	_ = os.WriteFile(p, []byte("Id: 1\nbroken line\n"), 0o644)
+func TestNotArecRefused(t *testing.T) { // RN-1, RN-5, CA-1
+	dir := t.TempDir()
+	p := filepath.Join(dir, "n.arec")
+	_ = os.WriteFile(p, []byte("Id: 1\n"), 0o644)
 	_, err := insert(p, "2")
-	if code(err) != ops.CodeUser || !strings.Contains(err.Error(), "syntax error at line 2") {
+	if code(err) != ops.CodeUser || !strings.Contains(err.Error(), "n.arec: not an agentrec file") || !strings.Contains(err.Error(), "agentrec import") {
+		t.Fatalf("got %v", err)
+	}
+	old := filepath.Join(dir, "m.rec")
+	_ = os.WriteFile(old, []byte("%rec: A\n\nId: 1\n"), 0o644)
+	if _, err := Read(old); code(err) != ops.CodeUser || !strings.Contains(err.Error(), "agentrec import "+old+" -o "+filepath.Join(dir, "m.arec")) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := insert(filepath.Join(dir, "x.txt"), "1"); code(err) != ops.CodeUser || !strings.Contains(err.Error(), "use the .arec extension") {
+		t.Fatalf("got %v", err)
+	}
+	// syntax problems inside an .arec do not block the reading (validate reports them)
+	_ = os.WriteFile(p, []byte("%agentrec 1\n\nId: 1\nbroken line\n"), 0o644)
+	if _, err := insert(p, "2"); err != nil {
 		t.Fatalf("got %v", err)
 	}
 }
 
 func TestLockFileIsHidden(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "memoria.rec")
-	if _, err := Write(p, true, Options{}, func(d *rec.Document) (string, error) { return "", nil }); err != nil {
+	p := filepath.Join(dir, "memoria.arec")
+	if _, err := Write(p, true, Options{}, func(d *arec.Document) (string, error) { return "", nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".memoria.rec.lock")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".memoria.arec.lock")); err != nil {
 		t.Fatalf("hidden lock file missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "memoria.rec.lock")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "memoria.arec.lock")); err == nil {
 		t.Fatal("the old visible lock name must not be used")
 	}
 }

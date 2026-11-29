@@ -69,8 +69,8 @@ func TestBinWatch(t *testing.T) { // #17
 }
 
 func TestBinWatchInResults(t *testing.T) { // #17: the note reaches tool results, errors included
-	f := filepath.Join(t.TempDir(), "facts.rec")
-	_ = os.WriteFile(f, []byte("%rec: Fact\n%key: Id\n\nId: f1\n"), 0o644)
+	f := filepath.Join(t.TempDir(), "facts.arec")
+	_ = os.WriteFile(f, []byte("%agentrec 1\n%type Fact\n%key Id\n\nId: f1\n"), 0o644)
 	exe := filepath.Join(t.TempDir(), "agentrec")
 	_ = os.WriteFile(exe, []byte("old"), 0o755)
 	s := &server{files: []string{f}, version: "0.3.0", bin: watchBinary(exe, "0.3.0", func(string) string { return "0.3.1" })}
@@ -85,8 +85,8 @@ func TestBinWatchInResults(t *testing.T) { // #17: the note reaches tool results
 }
 
 func TestDescribeShowsVersion(t *testing.T) { // #17
-	f := filepath.Join(t.TempDir(), "facts.rec")
-	_ = os.WriteFile(f, []byte("%rec: Fact\n%key: Id\n\nId: f1\n"), 0o644)
+	f := filepath.Join(t.TempDir(), "facts.arec")
+	_ = os.WriteFile(f, []byte("%agentrec 1\n%type Fact\n%key Id\n\nId: f1\n"), 0o644)
 	if out, _ := call(t, connect(t, f), "describe", nil); !strings.HasSuffix(out, "\nserver: agentrec test\n") {
 		t.Fatalf("%q", out)
 	}

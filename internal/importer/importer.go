@@ -1,5 +1,5 @@
-// Package importer converts CSV, JSON and JSONL into a recfile with a deduced
-// schema (import-e-upgrade RN-1 to RN-6).
+// Package importer converts CSV, JSON and JSONL into an .arec file with a
+// deduced schema.
 package importer
 
 import (
@@ -10,23 +10,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/schema"
 )
 
 // Options configure an import.
 type Options struct {
-	Type       string // record type name (required)
+	Type       string // CSV/JSON: record type name ("" = from the output or source file name); recfile: the type to import
 	Key        string // key field (optional, name after conversion)
-	From       string // csv, json or jsonl; "" = by the file suffix
+	From       string // csv, json, jsonl or rec; "" = by the file suffix
 	Source     string // file name, for the header comment and the format
+	Output     string // file to be written ("" = standard output), for references to itself
 	SchemaOnly bool
 	Now        time.Time
 }
@@ -41,11 +41,9 @@ type field struct {
 
 type record []field
 
-// Run reads the input and returns the recfile text.
-func Run(r io.Reader, o Options) (string, error) {
-	if !rec.ValidFieldName(o.Type) {
-		return "", fmt.Errorf("invalid type name %q: use letters, digits and '_', starting with a letter", o.Type)
-	}
+// Run reads the input and returns the .arec text and warnings about what
+// could not be converted as is.
+func Run(r io.Reader, o Options) (string, []string, error) {
 	format := strings.ToLower(o.From)
 	if format == "" {
 		switch strings.ToLower(filepath.Ext(o.Source)) {
@@ -55,15 +53,36 @@ func Run(r io.Reader, o Options) (string, error) {
 			format = "json"
 		case ".jsonl", ".ndjson":
 			format = "jsonl"
+		case ".rec":
+			format = "rec"
 		default:
-			return "", fmt.Errorf("cannot tell the format of %q; pass --from csv, json or jsonl", o.Source)
+			return "", nil, fmt.Errorf("cannot tell the format of %q; pass --from csv, json, jsonl or rec", o.Source)
 		}
 	}
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")) // UTF-8 BOM
+	if format == "rec" {
+		if o.Key != "" {
+			return "", nil, fmt.Errorf("--key does not apply to a recfile: its %%key is kept")
+		}
+		return fromRec(data, o)
+	}
+	if o.Type == "" {
+		base := o.Output
+		if base == "" && o.Source != "-" {
+			base = o.Source
+		}
+		o.Type = FieldName(strings.TrimSuffix(filepath.Base(base), filepath.Ext(base)))
+		if base == "" {
+			return "", nil, fmt.Errorf("pass --type NAME (the record type) when reading standard input without -o")
+		}
+	}
+	if !arec.ValidFieldName(o.Type) {
+		return "", nil, fmt.Errorf("invalid type name %q: use letters, digits and '_', starting with a letter", o.Type)
+	}
 	var recs []record
 	nested := map[string]bool{}
 	switch format {
@@ -74,12 +93,13 @@ func Run(r io.Reader, o Options) (string, error) {
 	case "jsonl":
 		recs, err = readJSONL(data, nested)
 	default:
-		return "", fmt.Errorf("unknown format %q; use csv, json or jsonl", o.From)
+		return "", nil, fmt.Errorf("unknown format %q; use csv, json, jsonl or rec", o.From)
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return build(recs, nested, o)
+	out, err := build(recs, nested, o)
+	return out, nil, err
 }
 
 // ---------- reading ----------
@@ -272,7 +292,7 @@ func toRecord(v any, nested map[string]bool, where string) (record, error) {
 				for _, it := range x {
 					s, ok := scalar(it)
 					if !ok {
-						return fmt.Errorf("%s, field %s: lists can only hold text, numbers or booleans (recfiles have no nested lists or lists of objects)", where, name)
+						return fmt.Errorf("%s, field %s: lists can only hold text, numbers or booleans (there are no nested lists or lists of objects)", where, name)
 					}
 					if strings.TrimSpace(s) != "" {
 						f.values = append(f.values, s)
@@ -307,7 +327,7 @@ var accents = strings.NewReplacer(
 var invalidRun = regexp.MustCompile(`[^A-Za-z0-9_]+`)
 var underscores = regexp.MustCompile(`_+`)
 
-// FieldName converts a source column or key into a valid recfile field name
+// FieldName converts a source column or key into a valid field name
 // (RN-2).
 func FieldName(s string) string {
 	s = accents.Replace(s)
@@ -323,17 +343,10 @@ func FieldName(s string) string {
 
 // ---------- schema and output ----------
 
-// Patterns accepted by GNU recutils (stricter than agentrec's own parsing),
-// so that the generated file passes recfix.
-var (
-	enumValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
-	gnuInt    = regexp.MustCompile(`^-?([0-9]+|0x[0-9a-fA-F]+)$`)
-	gnuReal   = regexp.MustCompile(`^-?[0-9]*\.?[0-9]+$`)
-)
-
-func kindOf(vals []string) string {
+// kindOf deduces the type of a field from all its values.
+func kindOf(vals []string, list bool) (kind string, enum []string) {
 	if len(vals) == 0 {
-		return ""
+		return "line", nil
 	}
 	all := func(ok func(string) bool) bool {
 		for _, v := range vals {
@@ -344,33 +357,34 @@ func kindOf(vals []string) string {
 		return true
 	}
 	switch {
-	case all(func(v string) bool { _, ok := schema.ParseInt(v); return ok && gnuInt.MatchString(v) }):
-		return "int"
-	case all(func(v string) bool {
-		f, ok := schema.ParseReal(v)
-		return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && gnuReal.MatchString(v)
-	}):
-		return "real"
+	case all(func(v string) bool { _, ok := schema.ParseInt(v); return ok }):
+		return "int", nil
+	case all(func(v string) bool { _, ok := schema.ParseDecimal(v); return ok }):
+		return "decimal", nil
 	case all(func(v string) bool { return v == "true" || v == "false" }):
-		return "bool"
-	case all(func(v string) bool { _, _, ok := schema.ParseDate(v); return ok }):
-		return "date"
+		return "bool", nil
+	case all(func(v string) bool { _, ok := schema.ParseDate(v); return ok }):
+		return "date", nil
+	case all(func(v string) bool { _, ok := schema.ParseDateTime(v); return ok }):
+		return "datetime", nil
 	}
 	distinct := map[string]bool{}
 	for _, v := range vals {
 		distinct[v] = true
 	}
-	if len(distinct) <= 8 && len(distinct) < len(vals) && all(enumValue.MatchString) {
-		var ev []string
+	if len(distinct) <= 8 && len(distinct) < len(vals) && all(schema.ValidEnumValue) {
 		for _, v := range vals {
 			if distinct[v] {
-				ev = append(ev, v)
+				enum = append(enum, v)
 				delete(distinct, v)
 			}
 		}
-		return "enum " + strings.Join(ev, " ")
+		return "enum", enum
 	}
-	return ""
+	if !list && !all(func(v string) bool { return !strings.Contains(v, "\n") }) {
+		return "text", nil
+	}
+	return "line", nil
 }
 
 func build(recs []record, nested map[string]bool, o Options) (string, error) {
@@ -414,6 +428,9 @@ func build(recs []record, nested map[string]bool, o Options) (string, error) {
 		if present[key] == 0 && len(recs) > 0 {
 			return "", fmt.Errorf("key field %s does not exist; fields: %s", key, strings.Join(order, ", "))
 		}
+		if lists[key] {
+			return "", fmt.Errorf("the key %s cannot be a list", key)
+		}
 		seen := map[string]int{}
 		for i, r := range recs {
 			var kv []string
@@ -425,15 +442,10 @@ func build(recs []record, nested map[string]bool, o Options) (string, error) {
 			if len(kv) != 1 {
 				return "", fmt.Errorf("record %d: the key %s must have exactly one value", i+1, key)
 			}
-			if err := rec.CheckValue(kv[0]); err != nil {
-				return "", fmt.Errorf("record %d, key %s: %v", i+1, key, err)
-			}
 			norm := kv[0]
-			if k := kindOf(values[key]); k == "int" || k == "real" { // 01 and 1 are the same key
-				if f, ok := schema.ParseReal(norm); ok {
+			if k, _ := kindOf(values[key], false); k == "int" || k == "decimal" { // 01 and 1 are the same key
+				if f, ok := schema.ParseDecimal(norm); ok {
 					norm = fmt.Sprint(f)
-				} else if n, ok := schema.ParseInt(norm); ok {
-					norm = fmt.Sprint(n)
 				}
 			}
 			if prev, dup := seen[norm]; dup {
@@ -448,70 +460,70 @@ func build(recs []record, nested map[string]bool, o Options) (string, error) {
 	if src == "" || src == "-" {
 		src = "standard input"
 	}
-	fmt.Fprintf(&sb, "# Imported from %s by agentrec import on %s.\n# Review the schema: types, enum values and %%mandatory were deduced from the data.\n",
+	sb.WriteString("%agentrec 1\n")
+	fmt.Fprintf(&sb, "# Imported from %s by agentrec import on %s.\n# Review the schema: types, enum values and required fields were deduced from the data.\n",
 		filepath.Base(src), o.Now.Format("2006-01-02"))
-	fmt.Fprintf(&sb, "%%rec: %s\n", o.Type)
+	fmt.Fprintf(&sb, "%%type %s\n", o.Type)
 	if key != "" {
-		fmt.Fprintf(&sb, "%%key: %s\n", key)
+		fmt.Fprintf(&sb, "%%key %s\n", key)
+	}
+	sb.WriteString("\n")
+	if key != "" { // key first, like records written by agentrec
+		order = append([]string{key}, slices.DeleteFunc(order, func(n string) bool { return n == key })...)
 	}
 	for _, n := range order {
-		if k := kindOf(values[n]); k != "" {
-			fmt.Fprintf(&sb, "%%type: %s %s\n", n, k)
-		}
-	}
-	var mandatory []string
-	for _, n := range order {
-		if n != key && len(recs) > 0 && present[n] == len(recs) {
-			mandatory = append(mandatory, n)
-		}
-	}
-	if len(mandatory) > 0 {
-		fmt.Fprintf(&sb, "%%mandatory: %s\n", strings.Join(mandatory, " "))
-	}
-	for _, n := range order {
+		kind, enum := kindOf(values[n], lists[n])
+		line := "%field " + n + " "
 		if lists[n] {
-			fmt.Fprintf(&sb, "%%agentrec_list: %s\n", n)
+			line += "list "
 		}
-	}
-	var prefixes []string
-	for p := range nested {
-		prefixes = append(prefixes, FieldName(p))
-	}
-	sort.Strings(prefixes)
-	for _, p := range prefixes {
-		fmt.Fprintf(&sb, "%%agentrec_nested: %s\n", p)
+		line += kind
+		if n != key && !lists[n] && len(recs) > 0 && present[n] == len(recs) {
+			line += " required"
+		}
+		sb.WriteString(line + "\n")
+		if len(enum) > 0 {
+			sb.WriteString("  values:\n")
+			for _, v := range enum {
+				sb.WriteString("    " + v + "\n")
+			}
+		}
 	}
 	if !o.SchemaOnly {
 		for i, r := range recs {
-			var fs []rec.Field
-			if key != "" { // key first, like records written by agentrec
+			var fs []arec.Field
+			for _, n := range order {
 				for _, f := range r {
-					if f.name == key {
-						fs = append(fs, rec.Field{Name: f.name, Value: f.values[0]})
+					if f.name != n {
+						continue
+					}
+					check := arec.CheckValue
+					if lists[n] {
+						check = arec.CheckItem
+					}
+					for _, v := range f.values {
+						if err := check(v); err != nil {
+							return "", fmt.Errorf("record %d, field %s: %v", i+1, f.name, err)
+						}
+					}
+					if lists[n] {
+						fs = append(fs, arec.Field{Name: n, List: true, Items: f.values})
+					} else {
+						fs = append(fs, arec.Field{Name: n, Value: f.values[0]})
 					}
 				}
 			}
-			for _, f := range r {
-				if f.name == key {
-					continue
-				}
-				for _, v := range f.values {
-					if err := rec.CheckValue(v); err != nil {
-						return "", fmt.Errorf("record %d, field %s: %v", i+1, f.name, err)
-					}
-					fs = append(fs, rec.Field{Name: f.name, Value: v})
-				}
-			}
-			sb.WriteString("\n" + rec.NewRecord(fs).Canonical("\n"))
+			sb.WriteString("\n" + arec.NewRecord(fs).Canonical("\n"))
 		}
 	}
 	out := sb.String()
-	d, err := rec.Parse([]byte(out))
+	d, err := arec.Parse([]byte(out))
 	if err != nil {
 		return "", fmt.Errorf("internal error: the generated file does not parse: %v", err)
 	}
-	if errs := schema.Validate(d).Errors(); len(errs) > 0 {
-		return "", fmt.Errorf("internal error: the generated file is not valid: %s", errs[0].String())
+	if errs := schema.Validate(d, "").Errors(); len(errs) > 0 {
+		return "", fmt.Errorf("the generated file is not valid: %s", errs[0].String())
 	}
+	_ = nested // objects are flattened into Parent_child fields
 	return out, nil
 }

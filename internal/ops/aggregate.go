@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/render"
 	"github.com/darley-raffael/agentrec/internal/schema"
 )
@@ -63,12 +63,12 @@ func contains(xs []string, v string) bool {
 
 type group struct {
 	vals []string
-	recs []*rec.Block
+	recs []*arec.Block
 }
 
 // groupsOf splits records by the combination of group_by values; a missing
 // field is the empty value and each item of a list makes its own group (RN-4).
-func groupsOf(recs []*rec.Block, by []string, values func(*rec.Block, string) []string, norm func(field, v string) string) []*group {
+func groupsOf(recs []*arec.Block, by []string, values func(*arec.Block, string) []string, norm func(field, v string) string) []*group {
 	index := map[string]*group{}
 	var order []*group
 	for _, r := range recs {
@@ -128,7 +128,7 @@ func number(v string) (float64, bool) {
 	if n, ok := schema.ParseInt(v); ok {
 		return float64(n), true
 	}
-	f, ok := schema.ParseReal(v)
+	f, ok := schema.ParseDecimal(v)
 	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
 		return 0, false
 	}
@@ -161,7 +161,7 @@ func (t *target) groupNorm(field, v string) string {
 }
 
 // compute returns the value of a metric over a group (RN-3, RN-6).
-func (t *target) compute(m metric, recs []*rec.Block) string {
+func (t *target) compute(m metric, recs []*arec.Block) string {
 	if m.fn == "count" {
 		return strconv.Itoa(len(recs))
 	}
@@ -229,7 +229,7 @@ func readable(kind, v string) bool {
 		_, ok := number(v)
 		return ok
 	case "date":
-		_, _, ok := schema.ParseDate(v)
+		_, ok := schema.ParseTime(v)
 		return ok
 	}
 	return true
@@ -248,8 +248,8 @@ func compareValues(kind, a, b string) int {
 		}
 		return 0
 	case "date":
-		x, _, _ := schema.ParseDate(a)
-		y, _, _ := schema.ParseDate(b)
+		x, _ := schema.ParseTime(a)
+		y, _ := schema.ParseTime(b)
 		return x.Compare(y)
 	}
 	return strings.Compare(a, b)
@@ -257,8 +257,8 @@ func compareValues(kind, a, b string) int {
 
 // Aggregate computes metrics over the matching records, optionally grouped
 // (RN-1 to RN-6).
-func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
-	t, err := resolve(d, req.Type)
+func Aggregate(d *arec.Document, req Request, env Env) (string, error) {
+	t, err := resolve(d, env)
 	if err != nil {
 		return "", err
 	}
@@ -318,7 +318,7 @@ func Aggregate(d *rec.Document, req Request, env Env) (string, error) {
 	if err := checkWidth(req); err != nil {
 		return "", err
 	}
-	g := render.Groups{Type: t.set.Name, Total: total, Cols: cols, Rows: rows, Metric: metricCols}
+	g := render.Groups{Type: t.sc.Name, Total: total, Cols: cols, Rows: rows, Metric: metricCols}
 	switch req.Format {
 	case "", "recview":
 		return g.Recview(), nil

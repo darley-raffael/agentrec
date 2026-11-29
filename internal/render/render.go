@@ -1,34 +1,31 @@
-// Package render formats query results as recview, recfile or JSON.
+// Package render formats query results as recview, .arec records, JSON or tables.
 package render
 
 import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 )
 
 // Table is a query result.
 type Table struct {
 	Type    string
-	Total   int          // records that matched
-	Records []*rec.Block // records shown (after limit)
-	Fields  []string     // projection; nil = every field present in Records
+	Total   int           // records that matched
+	Records []*arec.Block // records shown (after limit)
+	Fields  []string      // projection; nil = every field present in Records
 	IsList  func(field string) bool
-	Values  func(r *rec.Block, field string) []string // nil: one value per line
-	Nested  []string                                  // %agentrec_nested prefixes (JSON only)
+	Values  func(r *arec.Block, field string) []string // nil: the stored values
 	// Expanded maps a reference field and one of its values to the
 	// referenced record (query expand); Extra holds those records grouped by
 	// type, rendered after the main table in recview and rec.
-	Expanded       map[string]map[string]*rec.Block
+	Expanded       map[string]map[string]*arec.Block
 	ExpandedList   map[string]func(field string) bool // lists of the referenced type
-	ExpandedValues map[string]func(r *rec.Block, field string) []string
-	ExpandedNested map[string][]string
+	ExpandedValues map[string]func(r *arec.Block, field string) []string
 	Extra          []Table
 }
 
@@ -61,7 +58,7 @@ func header(t Table, sep string, cols []string) string {
 	return fmt.Sprintf("%s[%s]{%s}", name, count, strings.Join(cols, sep))
 }
 
-func (t Table) values(r *rec.Block, field string) []string {
+func (t Table) values(r *arec.Block, field string) []string {
 	if t.Values != nil {
 		return t.Values(r, field)
 	}
@@ -166,31 +163,34 @@ func DecodeRecviewWith(s string, isList func(col string) bool) (header string, r
 	return header, rows, nil
 }
 
-// Rec renders the records in canonical recfile form, separated by blank lines.
+// Rec renders the records in canonical .arec form, separated by blank
+// lines; with a projection, only those fields (computed ones included).
 func Rec(t Table) string {
 	cols := t.Fields
 	var parts []string
 	for _, r := range t.Records {
-		b := r
+		var b *arec.Block
 		if len(cols) > 0 {
-			var fs []rec.Field
+			var fs []arec.Field
 			for _, c := range cols { // in the order of the projection
-				stored := false
-				for _, f := range r.Fields() {
-					if f.Name == c {
-						fs = append(fs, f)
-						stored = true
-					}
+				if f, ok := r.Field(c); ok {
+					fs = append(fs, f)
+					continue
 				}
-				if !stored { // computed fields (e.g. derived) have no stored line
-					for _, v := range t.values(r, c) {
-						fs = append(fs, rec.Field{Name: c, Value: v})
-					}
+				// computed fields (derived, provenance) have no stored line
+				switch vals := t.values(r, c); {
+				case len(vals) == 1 && (t.IsList == nil || !t.IsList(c)):
+					fs = append(fs, arec.Field{Name: c, Value: vals[0]})
+				case len(vals) > 0:
+					fs = append(fs, arec.Field{Name: c, List: true, Items: vals})
 				}
 			}
-			b = rec.NewRecord(fs)
+			b = arec.NewRecord(fs)
+		} else {
+			b = arec.NewRecord(r.Fields())
+			b.Meta = r.Meta
 		}
-		parts = append(parts, rec.NewRecord(b.Fields()).Canonical("\n"))
+		parts = append(parts, b.Canonical("\n"))
 	}
 	head := fmt.Sprintf("# %s: %d of %d records\n", typeOr(t.Type), len(t.Records), t.Total)
 	out := head + strings.Join(parts, "\n")
@@ -207,48 +207,10 @@ func typeOr(s string) string {
 	return s
 }
 
-// nest groups flattened fields Prefix_x into objects {"Prefix": {"x": ...}}
-// for the declared prefixes; a prefix declared inside another one becomes an
-// object inside the object. A plain field named like the prefix goes under
-// the key "_" (listas-e-objetos RN-6).
-func nest(m map[string]any, prefixes []string) map[string]any {
-	if len(prefixes) == 0 {
-		return m
-	}
-	ps := append([]string{}, prefixes...)
-	sort.Slice(ps, func(i, j int) bool { return len(ps[i]) > len(ps[j]) }) // inner first
-	for _, p := range ps {
-		has := false // a prefix with no Prefix_x field has no effect
-		for k := range m {
-			has = has || strings.HasPrefix(k, p+"_")
-		}
-		if !has {
-			continue
-		}
-		obj := map[string]any{}
-		for k, v := range m {
-			switch {
-			case k == p:
-				obj["_"] = v
-			case strings.HasPrefix(k, p+"_"):
-				obj[strings.TrimPrefix(k, p+"_")] = v
-			default:
-				continue
-			}
-			delete(m, k)
-		}
-		if len(obj) > 0 {
-			m[p] = obj
-		}
-	}
-	return m
-}
-
-// object converts an expanded record to a JSON object; repeated fields are
-// arrays.
-func object(b *rec.Block, values func(*rec.Block, string) []string, isList func(string) bool) map[string]any {
+// object converts an expanded record to a JSON object; lists are arrays.
+func object(b *arec.Block, values func(*arec.Block, string) []string, isList func(string) bool) map[string]any {
 	if values == nil {
-		values = func(r *rec.Block, f string) []string { return r.GetAll(f) }
+		values = func(r *arec.Block, f string) []string { return r.GetAll(f) }
 	}
 	m := map[string]any{}
 	for _, f := range b.Fields() {
@@ -279,15 +241,13 @@ func JSON(t Table) string {
 			vals := make([]any, 0, len(raw))
 			for _, v := range raw {
 				if b := t.Expanded[c][v]; b != nil {
-					vals = append(vals, nest(object(b, t.ExpandedValues[c], t.ExpandedList[c]), t.ExpandedNested[c]))
+					vals = append(vals, object(b, t.ExpandedValues[c], t.ExpandedList[c]))
 				} else {
 					vals = append(vals, v)
 				}
 			}
 			isList := t.IsList != nil && t.IsList(c)
 			switch {
-			case len(vals) == 0 && isList && len(r.GetAll(c)) > 0:
-				m[c] = vals // an empty list that is present: []
 			case len(vals) == 0:
 			case len(vals) > 1 || isList:
 				m[c] = vals
@@ -295,7 +255,7 @@ func JSON(t Table) string {
 				m[c] = vals[0]
 			}
 		}
-		recs = append(recs, nest(m, t.Nested))
+		recs = append(recs, m)
 	}
 	out := map[string]any{"type": typeOr(t.Type), "total": t.Total, "shown": len(t.Records), "records": recs}
 	b, _ := json.MarshalIndent(out, "", "  ")

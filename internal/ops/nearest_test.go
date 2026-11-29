@@ -6,10 +6,14 @@ import (
 	"github.com/darley-raffael/agentrec/internal/query"
 )
 
-const ages = `%rec: Leitura
-%key: Id
-%type: Idade real
-%type: Data date
+const ages = `%agentrec 1
+%type Leitura
+%key Id
+
+%field Id line
+%field Video line
+%field Idade decimal
+%field Data date
 
 Id: C7@3h
 Video: C7
@@ -81,17 +85,17 @@ func TestNearest(t *testing.T) { // ajustes-do-piloto RN-5 to RN-7
 
 func TestNearestReviewFixes(t *testing.T) {
 	// result in file order (not group order); a list in per; the same record winning two groups appears once
-	d := doc(t, "%rec: L\n%key: Id\n%type: I int\n%agentrec_list: V ,\n\nId: 1\nV: b\nI: 1\n\nId: 2\nV: a\nI: 1\n\nId: 3\nV: b, c\nI: 5\n\nId: 4\nI: 9\n")
+	d := doc(t, "%agentrec 1\n%type L\n%key Id\n\n%field Id line\n%field I int\n%field V list line\n\nId: 1\nV: b\nI: 1\n\nId: 2\nV: a\nI: 1\n\nId: 3\nV:\n  - b\n  - c\nI: 5\n\nId: 4\nI: 9\n")
 	if out, _ := Query(d, Request{Nearest: "I=5", Per: []string{"V"}, Fields: []string{"Id"}}, env()); out != "L[3]{Id}\n2\n3\n4\n" {
 		t.Fatalf("file order / list per / empty group: %q", out)
 	}
 	// dates far apart do not tie
-	d = doc(t, "%rec: D\n%type: D date\n\nD: 1500-01-01\n\nD: 1700-01-01\n")
+	d = doc(t, "%agentrec 1\n%type D\n\n%field D date\n\nD: 1500-01-01\n\nD: 1700-01-01\n")
 	if out, _ := Query(d, Request{Nearest: "D=2026-01-01"}, env()); out != "D[1]{D}\n1700-01-01\n" {
 		t.Fatalf("distant dates: %q", out)
 	}
-	// with %type declared, an unreadable value is left out
-	d = doc(t, "%rec: L\n%type: I int\n\nI: abc\n\nI: 20\n")
+	// with a declared type, an unreadable value is left out
+	d = doc(t, "%agentrec 1\n%type L\n\n%field I int\n\nI: abc\n\nI: 20\n")
 	if out, _ := Query(d, Request{Nearest: "I=0"}, env()); out != "L[1]{I}\n20\n" {
 		t.Fatalf("unreadable: %q", out)
 	}

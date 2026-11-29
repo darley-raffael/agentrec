@@ -7,156 +7,231 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 )
 
-func parse(t *testing.T, s string) *rec.Document {
+func parse(t *testing.T, s string) *arec.Document {
 	t.Helper()
-	d, err := rec.Parse([]byte(s))
+	d, err := arec.Parse([]byte(s))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return d
 }
 
-func TestCompileDescriptors(t *testing.T) {
-	d := parse(t, `%rec: Book
-%key: Id
-%mandatory: Title Author
-%prohibit: Secret
-%unique: Title
-%singular: Isbn
-%allowed: Title Author Year Isbn Tags
-%sort: Year
-%auto: Id
-%doc: Library books
-%size: > 0
-%typedef: Year_t range 1450 MAX
-%type: Year Year_t
-%type: Id int
-%type: Kind enum paper ebook
-%confidential: Secret
-%constraint: Year > 0
-%agentrec_expires: Valid_until
-%agentrec_bogus: X
+func messages(issues []Issue) string {
+	var out []string
+	for _, i := range issues {
+		out = append(out, i.String())
+	}
+	return strings.Join(out, "\n")
+}
 
-Id: 1
-Title: A
-Author: B
-`)
-	s := Compile(d.Sets()[0])
-	if s.Key != "Id" || s.Doc != "Library books" || s.Size == nil || s.Size.Op != ">" {
-		t.Fatalf("basic fields wrong: %+v", s)
+func TestCompileExample(t *testing.T) { // RN-2, RN-12 to RN-17, CA-6
+	data, err := os.ReadFile("../../testdata/arec/aprendizados.arec")
+	if err != nil {
+		t.Fatal(err)
 	}
-	check := map[string][]string{"mandatory": s.Mandatory, "prohibit": s.Prohibit, "unique": s.Unique,
-		"singular": s.Singular, "allowed": s.Allowed, "sort": s.Sort, "auto": s.Auto, "notEnforced": s.NotEnforced}
-	want := map[string][]string{"mandatory": {"Title", "Author"}, "prohibit": {"Secret"}, "unique": {"Title"},
-		"singular": {"Isbn"}, "allowed": {"Title", "Author", "Year", "Isbn", "Tags"}, "sort": {"Year"},
-		"auto": {"Id"}, "notEnforced": {"%confidential", "%constraint"}}
-	if !reflect.DeepEqual(check, want) {
-		t.Fatalf("lists\n got %v\nwant %v", check, want)
+	d := parse(t, string(data))
+	s := Compile(d, "x/aprendizados.arec")
+	if len(s.Issues) > 0 {
+		t.Fatal(messages(s.Issues))
 	}
-	if y := s.Types["Year"]; y == nil || y.Kind != "range" || y.Min != 1450 {
-		t.Fatalf("typedef not resolved: %+v", y)
+	if s.Name != "Aprendizado" || s.Key != "chave" || !strings.HasPrefix(s.Doc, "o que funciona") || s.Open {
+		t.Fatalf("%+v", s)
 	}
-	if s.Agent.Expires != "Valid_until" || s.Agent.CreatedBy != "Created_by" {
-		t.Fatalf("agent fields: %+v", s.Agent)
+	if !reflect.DeepEqual(s.Sort, []SortKey{{Field: "data"}}) {
+		t.Fatalf("sort %+v", s.Sort)
 	}
-	if len(s.Issues) != 1 || !s.Issues[0].Warning || !strings.Contains(s.Issues[0].Msg, "%agentrec_bogus") {
-		t.Fatalf("issues: %v", s.Issues)
+	st := s.Def("status")
+	if st.Type.Kind != "enum" || !st.Required || len(st.Type.Values) != 6 || st.Type.Values[1].Doc != "padrão nos dados, sem teste isolado" {
+		t.Fatalf("status %+v", st)
 	}
-	if !s.Known("Kind") || !s.Known("Created_at") || s.Known("Nope") {
-		t.Fatal("Known() wrong")
+	or := s.Def("origem")
+	if !or.Warn || len(or.Targets) != 2 || or.Targets[0] != (Target{"record", "canais.arec", or.Targets[0].Line}) || or.Targets[1].Path != "../estudos/{}.md" {
+		t.Fatalf("origem %+v", or)
+	}
+	if !s.Def("testes").List || s.Def("licao").Type.Kind != "text" || s.IsList("licao") {
+		t.Fatal("testes/licao")
+	}
+	if got := strings.Join(s.Order(), " "); !strings.HasPrefix(got, "chave data canal area status") {
+		t.Fatalf("order %s", got)
+	}
+	res := Validate(d, "")
+	if errs := res.Errors(); len(errs) > 0 {
+		t.Fatal(messages(errs))
+	}
+	// without a file context, references are reported as not checked
+	if got := messages(res.Issues); !strings.Contains(got, "Aprendizado: field testes: references not checked: leituras.arec: no file context") ||
+		!strings.Contains(got, "field memoria: references not checked: ../../memory/{}.md: no file context") {
+		t.Fatal(messages(res.Issues))
+	}
+	// no %type: the name is the file name
+	if s := Compile(parse(t, "%agentrec 1\n"), "/a/b/tarefas.arec"); s.Name != "tarefas" || !s.Open {
+		t.Fatalf("%+v", s)
 	}
 }
 
-func TestInference(t *testing.T) {
-	d := parse(t, "Id: 1\nN: 10\nT: a\nT: b\nD: 2026-01-01\n\nId: 2\nN: 2.5\nX: y\n+ z\n")
-	s := Compile(d.Sets()[0])
+func TestHeaderErrors(t *testing.T) { // RN-12 to RN-14, casos de borda
+	d := parse(t, `%agentrec 1
+%type Bad Name
+%key a + b
+%sort -nada x-y
+%bogus 1
+%field a line
+%field a int
+%field b nope
+%field c list list
+%field d list text
+%field e enum
+%field f ref
+%field g int required unique optional
+  values:
+    x
+  doc: ok
+  color: red
+%field h enum
+  values: a, b
+%field i line
+  derive: a ([)
+%field j line required
+  derive: a ^(.)
+%field k datetime
+  role: expires
+%field l date
+  role: expires
+%field m ref
+  record: outro.arec
+  role: supersedes
+%field n ref
+  record: sem-extensao
+  file: sem-placeholder
+  broken: talvez
+%field o enum
+  values:
+    ok
+    com espaço
+    ok
+%key a
+%type Outro
+`)
+	got := messages(Compile(d, "x/t.arec").Issues)
+	for _, want := range []string{
+		`line 2: t: invalid type name "Bad Name"`,
+		`line 3: t: composite keys are not supported yet`,
+		"line 5: t: unknown directive %bogus",
+		"line 7: t: field a: a is declared twice (first at line 6)",
+		`line 8: t: field b: unknown type "nope"`,
+		"line 9: t: field c: a list of lists is not supported",
+		"line 10: t: field d: list items have one line each",
+		"line 11: t: field e: enum needs its values",
+		"line 12: t: field f: ref needs a destination",
+		`line 13: t: field g: unknown option "optional"`,
+		"line 14: t: field g: values does not apply to a int field (only enum)",
+		`line 17: t: field g: unknown property "color"`,
+		"line 19: t: field h: write the values one per line",
+		"line 21: t: field i: invalid regex /([)/",
+		"line 22: t: field j: a derived field is computed, so it cannot be required",
+		"line 26: t: field l: role expires needs a datetime field",
+		"line 28: t: field m: role supersedes needs 'record:' pointing to this same file",
+		`line 32: t: field n: record needs an .arec file, got "sem-extensao"`,
+		`line 33: t: field n: file needs a pattern with {} for the value`,
+		`line 34: t: field n: broken is error or warn, got "talvez"`,
+		`line 38: t: field o: invalid enum value "com espaço"`,
+		`line 39: t: field o: enum value "ok" appears twice`,
+		"line 40: t: %key appears twice (first at line 3)",
+		"line 41: t: %type appears twice (first at line 2)",
+		`line 4: t: %sort value "x-y" is not a field`,
+		"warning: line 4: t: field nada: %sort field nada is not a field of t; it is ignored",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(got)
+	}
+}
+
+func TestInference(t *testing.T) { // RN-17
+	d := parse(t, "%agentrec 1\n\nId: 1\nN: 10\nT:\n  - a\n  - b\nD: 2026-01-01\nW: 2026-01-01T10:00:00Z\n\nId: 2\nN: 2.5\nX: |\n  y\n  z\n")
+	s := Compile(d, "")
 	got := map[string]string{}
-	for _, f := range s.Fields {
+	for _, f := range s.Inferred {
 		got[f.Name] = f.Inferred
 	}
-	want := map[string]string{"Id": "int", "N": "real", "T": "line", "D": "date", "X": "text"}
+	want := map[string]string{"Id": "int", "N": "decimal", "T": "line", "D": "date", "W": "datetime", "X": "text"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
-	if !s.Field("T").Multi || s.Field("Id").Count != 2 || s.Field("X").Count != 1 {
+	if !s.Open || !s.IsList("T") || s.Info("Id").Count != 2 || s.Info("X").Count != 1 || !s.Known("X") || s.Kind("N") != "number" || s.Kind("W") != "date" {
 		t.Fatal("stats wrong")
-	}
-	if !s.Open() == true && s.Records == 0 {
-		t.Fatal()
 	}
 }
 
-func TestTypeChecks(t *testing.T) {
-	cases := []struct {
-		desc, ok, bad string
-		warn          bool
-	}{
-		{"int", "0x1F", "1.5", false},
-		{"real", "-2.5e3", "abc", false},
-		{"range 1 5", "3", "6", false},
-		{"bool", "yes", "maybe", false},
-		{"enum a b (c) d", "d", "c", false},
-		{"line", "x", "a\nb", false},
-		{"size 3", "abc", "abcd", false},
-		{"regexp /^[a-z]+$/", "abc", "ABC", false},
-		{"email", "a@b.org", "a@b", false},
-		{"uuid", "123e4567-e89b-12d3-a456-426614174000", "123", false},
-		{"field", "Name_1", "1x", false},
-		{"date", "2026-12-31T10:00:00-03:00", "next tuesday", true},
+func TestTypeChecks(t *testing.T) { // RN-18
+	cases := []struct{ kind, ok, bad string }{
+		{"int", "-15", "0x1F"},
+		{"int", "+3", "1.5"},
+		{"decimal", "-2.5", "2,5"},
+		{"decimal", ".5", "1e3"},
+		{"bool", "true", "yes"},
+		{"line", "x", "a\nb"},
+		{"email", "a@b.org", "a@b"},
+		{"uuid", "123e4567-e89b-12d3-a456-426614174000", "123"},
+		{"date", "2026-12-31", "2026-12-31T10:00:00-03:00"},
+		{"date", "2026-02-28", "27/11/2026"},
+		{"datetime", "2026-12-31T10:00:00-03:00", "2026-12-31T10:00:00"},
+		{"datetime", "2026-12-31T10:00:00.5Z", "2026-12-31"},
 	}
 	for _, c := range cases {
-		ty, err := parseType(c.desc, nil)
-		if err != nil {
-			t.Fatalf("%s: %v", c.desc, err)
+		ty := &Type{Kind: c.kind}
+		if msg := ty.Check(c.ok); msg != "" {
+			t.Errorf("%s: %q should be valid: %s", c.kind, c.ok, msg)
 		}
-		if msg, _ := ty.Check(c.ok); msg != "" {
-			t.Errorf("%s: %q should be valid: %s", c.desc, c.ok, msg)
-		}
-		msg, warn := ty.Check(c.bad)
-		if msg == "" || warn != c.warn {
-			t.Errorf("%s: %q should fail (warn=%v), got %q warn=%v", c.desc, c.bad, c.warn, msg, warn)
+		if msg := ty.Check(c.bad); msg == "" {
+			t.Errorf("%s: %q should fail", c.kind, c.bad)
 		}
 	}
-	if ty, _ := parseType(`regexp /(a)\1/`, nil); ty.Re != nil {
-		t.Error("backreference should be unsupported by RE2")
-	} else if _, warn := ty.Check("aa"); !warn {
-		t.Error("unsupported regexp must be a warning")
+	e := &Type{Kind: "enum", Values: []EnumValue{{Value: NFC("interação")}}}
+	if e.Check("interação") != "" || e.Check("interacao") == "" { // NFD input matches (RN-16)
+		t.Fatal("enum NFC")
 	}
-	for _, bad := range []string{"", "range", "enum", "size x", "regexp", "rec", "nope"} {
-		if _, err := parseType(bad, nil); err == nil {
-			t.Errorf("%q should not compile", bad)
+	for in, want := range map[string]string{"72,6": "72.6", "-0,5": "-0.5", "1.000,5": "1.000,5", "a,b": "a,b", "72": "72"} {
+		if got := CommaDecimal(in); got != want {
+			t.Errorf("CommaDecimal(%q) = %q", in, got)
 		}
 	}
 }
 
 func TestValidateInvalidFile(t *testing.T) {
-	data, _ := os.ReadFile("../../testdata/invalid/many.rec")
-	d, err := rec.Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := Validate(d)
+	data, _ := os.ReadFile("../../testdata/invalid/many.arec")
+	d := parse(t, string(data))
+	path := "../../testdata/invalid/many.arec"
+	res := ValidateWith(d, path, func(p string) (*Schema, map[string]bool, string, bool) {
+		if p != "people.arec" {
+			return nil, nil, "unexpected " + p, false
+		}
+		return Compile(parse(t, "%agentrec 1\n%key login\n\n%field login line\n"), ""), map[string]bool{"ana": true}, "", true
+	})
 	var got []string
 	for _, i := range res.Issues {
 		got = append(got, i.String())
 	}
 	sort.Strings(got)
 	want := []string{
-		`line 1: Task: type has 4 records; %size requires <= 3`,
-		`line 29: Task t1: field Owner: Person "zeca" does not exist`,
-		`line 30: Task t1: field Code: value "ABC" is already used by another record`,
-		`line 24: Task t1: field Id: duplicate key "t1"`,
-		`line 31: Task t1: field Mail: "not-an-email" is not an email address`,
-		`line 28: Task t1: field Points: 20 is out of range 0..13`,
-		`line 27: Task t1: field Status: "doing" is not allowed; allowed: pending, done`,
-		`line 25: Task t1: field Title: field must appear at most once in a record`,
-		`line 34: Task t3: field Title: mandatory field is missing`,
-		`line 36: Task t3: field Until: expiration "2026-12-31" must be a date and time with time zone, e.g. 2026-12-31T23:59:00-03:00`,
-		`line 41: Task t4: field Code: "abc" does not match /^[A-Z]{3}$/`,
-		`warning: line 32: Task t1: field Due: date "Tue, 27 Nov 2026" not checked: agentrec understands ISO 8601 (e.g. 2026-12-31 or 2026-12-31T23:59:00-03:00)`,
+		`line 28: Task t1: field Id: duplicate key "t1"`,
+		`line 30: Task t1: field Status: "doing" is not allowed; allowed: pending, done`,
+		`line 31: Task t1: field Points: "2.5" is not an integer`,
+		`line 32: Task t1: field Owner: "zeca" does not exist in people.arec`,
+		`line 33: Task t1: field Code: value "ABC" is already used by another record`,
+		`line 34: Task t1: field Mail: "not-an-email" is not an email address`,
+		`line 35: Task t1: field Due: "Tue, 27 Nov 2026" is not a date; use YYYY-MM-DD, e.g. 2026-12-31`,
+		`line 36: Task t1: field Extra: Extra is not declared; declare it with '%field Extra TYPE' or remove it`,
+		`line 40: Task t3: field Until: "2026-12-31" is not a date and time with time zone; use e.g. 2026-12-31T23:59:00-03:00`,
+		`line 42: Task t3: field Title: Title is not a list; write it as 'Title: value'`,
+		`line 51: Task t4: field @created: @created: "ontem" is not a date and time with time zone`,
+		`warning: line 50: Task t4: field Tags: empty list item (it is dropped on the next write)`,
 	}
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
@@ -164,41 +239,65 @@ func TestValidateInvalidFile(t *testing.T) {
 	}
 }
 
-func TestSupersedes(t *testing.T) {
-	d := parse(t, "%rec: F\n%key: Id\n\nId: a\nSupersedes: b\n\nId: b\nSupersedes: a\n\nId: c\nSupersedes: zz\n")
-	res := Validate(d)
-	var msgs []string
-	for _, i := range res.Errors() {
-		msgs = append(msgs, i.Msg)
+func TestSupersedes(t *testing.T) { // RN-29, RN-30
+	d := parse(t, "%agentrec 1\n%key Id\n\n%field Id line\n%field Sub list ref\n  record: f.arec\n  role: supersedes\n\n"+
+		"Id: a\nSub:\n  - b\n\nId: b\nSub: a\n\nId: c\nSub:\n  - zz\n  - c\n")
+	res := Validate(d, "dir/f.arec")
+	got := messages(res.Errors())
+	for _, want := range []string{"cycle", `superseded record "zz" does not exist`, "line 19: f c: field Sub: a record cannot supersede itself"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
 	}
-	joined := strings.Join(msgs, "|")
-	if !strings.Contains(joined, "cycle") || !strings.Contains(joined, `"zz" does not exist`) {
-		t.Fatalf("got %v", msgs)
-	}
-}
-
-func TestHandEditedValidPasses(t *testing.T) {
-	data, _ := os.ReadFile("../../testdata/rec/basic.rec")
-	d, _ := rec.Parse(data)
-	if errs := Validate(d).Errors(); len(errs) != 0 {
-		t.Fatalf("unexpected: %v", errs)
+	if s := res.Schema; s.Supersedes != "Sub" {
+		t.Fatalf("%+v", s)
 	}
 }
 
-func TestKeyNorm(t *testing.T) { // RN-13, CA-13
-	d, err := rec.Parse([]byte("%rec: N\n%key: Id\n%type: Id int\n\nId: 01\n\nId: 1\n\n%rec: R\n%type: N rec N\n\nN: 1.0\n\nN: 001\n\n%rec: T\n%key: Id\n\nId: 01\n\nId: 1\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var errs []string
-	for _, i := range Validate(d).Errors() {
-		errs = append(errs, i.String())
-	}
-	got := strings.Join(errs, "\n")
-	if strings.Count(got, "duplicate key") != 1 || !strings.Contains(got, `N 1: field Id: duplicate key "1"`) {
-		t.Fatalf("numeric keys 01 and 1 must collide only in N (text keys in T do not):\n%s", got)
+func TestKeyNorm(t *testing.T) { // RN-25
+	d := parse(t, "%agentrec 1\n%key Id\n\n%field Id int\n%field Pai ref\n  record: n.arec\n\nId: 01\nPai: 1\n\nId: 1\n\nId: 2\nPai: 1.0\n")
+	got := messages(Validate(d, "n.arec").Errors())
+	if strings.Count(got, "duplicate key") != 1 || !strings.Contains(got, `field Id: duplicate key "1"`) {
+		t.Fatalf("numeric keys 01 and 1 must collide:\n%s", got)
 	}
 	if strings.Contains(got, "does not exist") {
-		t.Fatalf("references 1.0 and 001 must resolve to the numeric key 1:\n%s", got)
+		t.Fatalf("references 1 and 1.0 must resolve to the numeric key 1:\n%s", got)
+	}
+	d = parse(t, "%agentrec 1\n%key Id\n\n%field Id line\n\nId: 01\n\nId: 1\n")
+	if errs := Validate(d, "").Errors(); len(errs) > 0 {
+		t.Fatalf("text keys 01 and 1 differ: %s", messages(errs))
+	}
+}
+
+func TestFileRefs(t *testing.T) { // RN-24, RN-25, CA-9
+	dir := t.TempDir()
+	_ = os.MkdirAll(dir+"/estudos/sub dir", 0o755)
+	_ = os.WriteFile(dir+"/estudos/intro.md", nil, 0o644)
+	_ = os.WriteFile(dir+"/estudos/sub dir/x.md", nil, 0o644)
+	_ = os.WriteFile(dir+"/canais.arec", []byte("%agentrec 1\n%key chave\n\n%field chave line\n\nchave: ricks\n"), 0o644)
+	src := "%agentrec 1\n%key k\n\n%field k line\n%field origem ref\n  record: canais.arec\n  file: estudos/{}.md\n  broken: warn\n%field nota ref\n  file: estudos/sub dir/{}.md\n\n" +
+		"k: 1\norigem: ricks\nnota: x\n\nk: 2\norigem: intro\n\nk: 3\norigem: nada\n\nk: 4\norigem: ../segredo\nnota: ../x\n"
+	d := parse(t, src)
+	ext := func(p string) (*Schema, map[string]bool, string, bool) {
+		data, err := os.ReadFile(dir + "/" + p)
+		if err != nil {
+			return nil, nil, err.Error(), false
+		}
+		cd := parse(t, string(data))
+		return Compile(cd, dir+"/"+p), map[string]bool{"ricks": true}, "", true
+	}
+	got := messages(ValidateWith(d, dir+"/a.arec", ext).Issues)
+	want := []string{
+		`warning: line 20: a 3: field origem: "nada" does not exist in canais.arec, and file estudos/nada.md does not exist`,
+		`warning: line 23: a 4: field origem: "../segredo" does not exist in canais.arec, and "../segredo" leaves the folder of the pattern (..)`,
+		`line 24: a 4: field nota: "../x" leaves the folder of the pattern (..)`,
+	}
+	if strings.Count(got, "\n")+1 != len(want) {
+		t.Fatalf("got:\n%s", got)
+	}
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Fatalf("missing %q in:\n%s", w, got)
+		}
 	}
 }

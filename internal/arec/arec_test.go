@@ -280,3 +280,14 @@ func TestCheckValue(t *testing.T) {
 		t.Fatal("CheckItem")
 	}
 }
+
+func TestNoFinalNewline(t *testing.T) {
+	d := parse(t, "%agentrec 1\r\n\r\na: 1")
+	if string(d.Bytes()) != "%agentrec 1\r\n\r\na: 1" || d.LE != "\r\n" {
+		t.Fatal("round trip")
+	}
+	d.InsertAfter(nil, NewRecord([]Field{{Name: "a", Value: "2"}}))
+	if got := string(d.Bytes()); got != "%agentrec 1\r\n\r\na: 1\r\n\r\na: 2\r\n" {
+		t.Fatalf("%q", got)
+	}
+}

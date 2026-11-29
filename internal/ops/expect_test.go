@@ -45,7 +45,7 @@ func TestExpect(t *testing.T) { // escritas-e-esquema RN-1, RN-2
 }
 
 func TestExpectHidden(t *testing.T) {
-	d := doc(t, "%rec: F\n%key: Id\n%type: Expires date\n\nId: a\nS: x\nExpires: 2020-01-01T00:00:00Z\n\nId: b\nS: x\n")
+	d := doc(t, "%agentrec 1\n%type F\n%key Id\n\n%field Id line\n%field S line\n%field Expires datetime\n  role: expires\n\nId: a\nS: x\nExpires: 2020-01-01T00:00:00Z\n\nId: b\nS: x\n")
 	_, err := Update(d, Request{Where: []query.Cond{w("S", "eq", "x")}, Set: map[string]any{"S": "y"}, Expect: intp(2)}, env())
 	mustErr(t, err, "expected 2 record(s) to change, 1 matched; nothing was written (1 more matching records are expired or superseded")
 }

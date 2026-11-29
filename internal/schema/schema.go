@@ -1,77 +1,68 @@
-// Package schema compiles record descriptors into schemas and validates
-// documents against them.
+// Package schema compiles the header of an .arec file (directives %type,
+// %key, %sort and %field with their properties) and validates documents
+// against it (formato-proprio RN-12 to RN-33).
 package schema
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/darley-raffael/agentrec/internal/rec"
+	"github.com/darley-raffael/agentrec/internal/arec"
 )
 
-// AgentFields holds the names of the fields with agentrec semantics
-// (RN-22..26, RN-32). Defaults can be overridden with %agentrec_* descriptors.
-type AgentFields struct {
-	CreatedBy, CreatedAt, UpdatedBy, UpdatedAt, Expires, Supersedes string
-}
-
-// DefaultAgentFields are used when the descriptor does not override them.
-var DefaultAgentFields = AgentFields{
-	CreatedBy: "Created_by", CreatedAt: "Created_at",
-	UpdatedBy: "Updated_by", UpdatedAt: "Updated_at",
-	Expires: "Expires", Supersedes: "Supersedes",
-}
-
-// Provenance returns the provenance field names (kept at the end of records).
-func (a AgentFields) Provenance() map[string]bool {
-	return map[string]bool{a.CreatedBy: true, a.CreatedAt: true, a.UpdatedBy: true, a.UpdatedAt: true}
-}
-
-// SizeRule is a compiled %size descriptor.
-type SizeRule struct {
-	Op string
-	N  int
-}
-
-func (s SizeRule) ok(n int) bool {
-	switch s.Op {
-	case "<":
-		return n < s.N
-	case "<=":
-		return n <= s.N
-	case ">":
-		return n > s.N
-	case ">=":
-		return n >= s.N
-	}
-	return n == s.N
-}
-
-// ExtRef is a reference to the key of a record type in another file
-// (%agentrec_ref: Field file.rec [Type]); File is relative to the file that
-// declares it, Type may be empty when that file has a single type.
-type ExtRef struct {
-	File, Type string
-	Warn       bool // broken references are warnings, not errors (escritas-e-esquema RN-7)
+// Target is a destination of a reference field (RN-24).
+type Target struct {
+	Kind string // "record" or "file"
+	Path string // record: the .arec file; file: the pattern with {}
+	Line int
 }
 
 // Derive is a virtual field computed from another field by a regex
-// (derivados-e-formatos RN-1): the first capture group, or the whole match.
+// (RN-28): the first capture group, or the whole match.
 type Derive struct {
 	Source string
 	Re     *regexp.Regexp
 }
 
-// FieldInfo describes a field as seen in the data (used by describe and for
-// type inference when there is no %type).
+// Roles of fields (RN-29).
+const (
+	RoleExpires    = "expires"
+	RoleSupersedes = "supersedes"
+)
+
+// FieldDef is a declared field (%field).
+type FieldDef struct {
+	Name     string
+	Type     *Type
+	List     bool
+	Required bool
+	Unique   bool
+	Doc      string
+	Targets  []Target // ref
+	Warn     bool     // broken: warn
+	Derive   *Derive
+	Role     string
+	Auto     bool
+	Line     int
+}
+
+// SortKey is a field of %sort.
+type SortKey struct {
+	Field string
+	Desc  bool
+}
+
+// FieldInfo describes a field as seen in the data (describe, and the types
+// of a file without %field).
 type FieldInfo struct {
 	Name     string
 	Count    int  // records that contain the field
-	Multi    bool // some record has the field more than once
+	List     bool // written as a list in some record
 	MultiLn  bool // some value spans several lines
 	Distinct []string
 	TooMany  bool // more distinct values than kept in Distinct
@@ -80,39 +71,41 @@ type FieldInfo struct {
 
 const maxDistinct = 8
 
-// Schema is the compiled schema of a record set.
+// Virtual provenance fields (RN-32).
+const (
+	MetaCreated   = "@created"
+	MetaCreatedBy = "@created_by"
+	MetaUpdated   = "@updated"
+	MetaUpdatedBy = "@updated_by"
+)
+
+// MetaFields lists the virtual provenance fields.
+var MetaFields = []string{MetaCreated, MetaCreatedBy, MetaUpdated, MetaUpdatedBy}
+
+// Schema is the compiled header of a file.
 type Schema struct {
-	Name        string
-	Key         string
-	Mandatory   []string
-	Prohibit    []string
-	Unique      []string
-	Singular    []string
-	Allowed     []string
-	Sort        []string
-	Auto        []string
-	Size        *SizeRule
-	Types       map[string]*Type
-	Doc         string
-	NotEnforced []string // descriptor fields preserved but not applied
-	Agent       AgentFields
-	Refs        map[string]ExtRef            // %agentrec_ref: field -> record type in another file
-	Lists       map[string]string            // %agentrec_list: field -> separator ("" = repeated field)
-	Nested      []string                     // %agentrec_nested prefixes
-	Derived     map[string]Derive            // %agentrec_derive: Field Source regex
-	FieldDocs   map[string]string            // %agentrec_doc: Field text
-	ValueDocs   map[string]map[string]string // %agentrec_doc: Field.value text
-	docOrder    []string                     // documented field or field.value, in order
-	Fields      []*FieldInfo                 // in display order
-	Records     int
-	Issues      []Issue // problems in the descriptor itself
-	declared    map[string]bool
-	line        int
+	Name       string
+	Doc        string
+	Key        string
+	Sort       []SortKey
+	Fields     []*FieldDef // in declaration order
+	Open       bool        // no %field: any field is accepted (RN-17)
+	Expires    string      // field with role expires
+	Supersedes string      // field with role supersedes
+	Records    int
+	Inferred   []*FieldInfo // fields seen in the data, key first
+	Issues     []Issue      // problems in the header itself
+	Path       string       // file of the schema ("" when unknown)
+	byName     map[string]*FieldDef
+	line       int
 }
 
-// Field returns data statistics about a field, or nil.
-func (s *Schema) Field(name string) *FieldInfo {
-	for _, f := range s.Fields {
+// Def returns a declared field, or nil.
+func (s *Schema) Def(name string) *FieldDef { return s.byName[name] }
+
+// Info returns data statistics about a field, or nil.
+func (s *Schema) Info(name string) *FieldInfo {
+	for _, f := range s.Inferred {
 		if f.Name == name {
 			return f
 		}
@@ -120,106 +113,58 @@ func (s *Schema) Field(name string) *FieldInfo {
 	return nil
 }
 
-// Known reports whether a field is declared or present in the data, or is an
-// agent field.
+// IsMeta reports whether name is a virtual provenance field.
+func IsMeta(name string) bool { return slices.Contains(MetaFields, name) }
+
+// Known reports whether a field can be used in queries and writes: declared,
+// seen in the data of a file without %field, or a provenance field.
 func (s *Schema) Known(name string) bool {
-	if s.declared[name] || s.Field(name) != nil {
+	if IsMeta(name) || s.byName[name] != nil {
 		return true
 	}
-	a := s.Agent
-	switch name {
-	case a.CreatedBy, a.CreatedAt, a.UpdatedBy, a.UpdatedAt, a.Expires, a.Supersedes:
-		return true
-	}
-	return false
+	return s.Open && s.Info(name) != nil
 }
 
-// KeyNorm returns the form used to compare key values (RN-13): numeric keys
-// (int, real, range) compare by their numeric reading, so "01" and "1" are
-// the same key; other keys compare as text. The stored text never changes.
+// Order returns the declared field names in order (where new fields go in a
+// record, arec D-5).
+func (s *Schema) Order() []string {
+	out := make([]string, len(s.Fields))
+	for i, f := range s.Fields {
+		out[i] = f.Name
+	}
+	return out
+}
+
+// FieldNames lists the fields for messages: declared ones, or the ones seen
+// in the data of an open file.
+func (s *Schema) FieldNames() []string {
+	if !s.Open {
+		return s.Order()
+	}
+	out := make([]string, len(s.Inferred))
+	for i, f := range s.Inferred {
+		out[i] = f.Name
+	}
+	return out
+}
+
+// KeyNorm returns the form used to compare key values (RN-25): numeric keys
+// compare by value, so "01" and "1" are the same key.
 func (s *Schema) KeyNorm(v string) string {
-	t := s.Types[s.Key]
-	if t == nil || (t.Kind != "int" && t.Kind != "real" && t.Kind != "range") {
+	if s.Kind(s.Key) != "number" {
 		return v
 	}
 	if n, ok := ParseInt(v); ok {
 		return strconv.FormatInt(n, 10)
 	}
-	if f, ok := ParseReal(v); ok {
+	if f, ok := ParseDecimal(v); ok {
 		return strconv.FormatFloat(f, 'g', -1, 64)
 	}
 	return v
 }
 
-// checkDocs warns about %agentrec_doc for unknown fields or for values that
-// are not in the field's enum (escritas-e-esquema RN-4). It runs after
-// inference, so fields that only appear in the data count as known.
-func (s *Schema) checkDocs() {
-	for _, target := range s.docOrder {
-		field, value, isValue := strings.Cut(target, ".")
-		if !s.Known(field) {
-			s.issue("%agentrec_doc", field, fmt.Sprintf("%%agentrec_doc documents %s, which is not a field of %s", field, s.Name), true)
-			continue
-		}
-		if isValue {
-			if t := s.Types[field]; t == nil || t.Kind != "enum" || !contains(t.Enum, value) {
-				s.issue("%agentrec_doc", field, fmt.Sprintf("%%agentrec_doc documents %s.%s, but %q is not a value of the enum of %s", field, value, value, field), true)
-			}
-		}
-	}
-}
-
-// checkDerivedCycles drops derived fields whose sources form a cycle.
-func (s *Schema) checkDerivedCycles() {
-	names := make([]string, 0, len(s.Derived))
-	for f := range s.Derived {
-		names = append(names, f)
-	}
-	sort.Strings(names)
-	drop := map[string]bool{}
-	for _, f := range names {
-		path := []string{f}
-		for cur := s.Derived[f].Source; ; cur = s.Derived[cur].Source {
-			if _, ok := s.Derived[cur]; !ok {
-				break
-			}
-			if i := slices.Index(path, cur); i >= 0 { // every field of the cycle is rejected
-				for _, c := range path[i:] {
-					drop[c] = true
-				}
-				break
-			}
-			path = append(path, cur)
-		}
-	}
-	for _, f := range names {
-		if drop[f] {
-			s.issue("%agentrec_derive", f, fmt.Sprintf("%s is part of a cycle of derived fields", f), false)
-			delete(s.Derived, f)
-		}
-	}
-}
-
-// checkDerived warns about derived fields whose source is unknown, and about
-// derived fields in %mandatory, which GNU recutils would report as missing.
-func (s *Schema) checkDerived() {
-	names := make([]string, 0, len(s.Derived))
-	for f := range s.Derived {
-		names = append(names, f)
-	}
-	sort.Strings(names)
-	for _, f := range names {
-		if src := s.Derived[f].Source; !s.Known(src) {
-			s.issue("%agentrec_derive", f, fmt.Sprintf("%s is derived from %s, which is not a field of %s", f, src, s.Name), true)
-		}
-		if slices.Contains(s.Mandatory, f) {
-			s.issue("%agentrec_derive", f, fmt.Sprintf("%s is derived (not stored) and in %%mandatory: GNU recutils will report it missing", f), true)
-		}
-	}
-}
-
 // derive computes the values of a derived field.
-func (s *Schema) derive(r *rec.Block, d Derive) []string {
+func (s *Schema) derive(r *arec.Block, d *Derive) []string {
 	var out []string
 	for _, v := range s.Values(r, d.Source) {
 		m := d.Re.FindStringSubmatch(v)
@@ -234,479 +179,493 @@ func (s *Schema) derive(r *rec.Block, d Derive) []string {
 	return out
 }
 
-// Values returns the values of a field: the items of a list written on one
-// line (%agentrec_list with a separator), or one value per line otherwise
-// (listas-e-objetos RN-2, RN-5).
-func (s *Schema) Values(r *rec.Block, field string) []string {
-	if d, ok := s.Derived[field]; ok {
-		return s.derive(r, d)
-	}
-	vals := r.GetAll(field)
-	sep := s.Lists[field]
-	if sep == "" {
-		return vals
-	}
-	var out []string
-	for _, v := range vals {
-		out = append(out, SplitList(v, sep)...)
-	}
-	return out
-}
-
-// SplitList splits a one-line list, trimming items and dropping empty ones.
-func SplitList(v, sep string) []string {
-	var out []string
-	for _, it := range strings.Split(v, sep) {
-		if it = strings.TrimSpace(it); it != "" {
-			out = append(out, it)
+// Values returns the values of a field: the items of a list, the value of
+// any other field, a computed derived value or a provenance value.
+func (s *Schema) Values(r *arec.Block, field string) []string {
+	if IsMeta(field) {
+		name, part, _ := strings.Cut(strings.TrimPrefix(field, "@"), "_")
+		m, ok := r.GetMeta(name)
+		switch {
+		case !ok:
+			return nil
+		case part == "by":
+			if m.By == "" {
+				return nil
+			}
+			return []string{m.By}
 		}
+		return []string{m.At}
 	}
-	return out
+	if f := s.byName[field]; f != nil && f.Derive != nil {
+		return s.derive(r, f.Derive)
+	}
+	return r.GetAll(field)
 }
 
-// Present reports whether the record has the field, even with an empty value
-// (an empty one-line list is present, RN-3).
-func (s *Schema) Present(r *rec.Block, field string) bool {
-	if d, ok := s.Derived[field]; ok {
-		return len(s.derive(r, d)) > 0
+// Present reports whether the record has the field.
+func (s *Schema) Present(r *arec.Block, field string) bool {
+	if IsMeta(field) || (s.byName[field] != nil && s.byName[field].Derive != nil) {
+		return len(s.Values(r, field)) > 0
 	}
-	_, ok := r.Get(field)
+	_, ok := r.Field(field)
 	return ok
 }
 
-// IsList reports whether a field is a list: declared with %agentrec_list, or
-// repeated in some record.
+// IsList reports whether a field is a list: declared as list, or written as
+// a list in some record of a file without %field.
 func (s *Schema) IsList(field string) bool {
-	if _, ok := s.Lists[field]; ok {
-		return true
+	if f := s.byName[field]; f != nil {
+		return f.List
 	}
-	fi := s.Field(field)
-	return fi != nil && fi.Multi
+	if s.Open {
+		fi := s.Info(field)
+		return fi != nil && fi.List
+	}
+	return false
 }
 
-// Open reports whether the type has no declared fields and no records yet,
-// in which case writes may introduce any field.
-func (s *Schema) Open() bool { return len(s.declared) == 0 && s.Records == 0 }
-
-// FieldNames lists known field names (for error messages).
-func (s *Schema) FieldNames() []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(n string) {
-		if n != "" && !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
-	}
-	for _, f := range s.Fields {
-		add(f.Name)
-	}
-	var decl []string
-	for n := range s.declared {
-		decl = append(decl, n)
-	}
-	sort.Strings(decl)
-	for _, n := range decl {
-		add(n)
-	}
-	return out
-}
-
-// Kind returns the effective comparison kind of a field: the declared type
-// kind, or the inferred one.
+// Kind returns how values of a field compare: number, date, bool, enum,
+// text and so on (the declared type, or the inferred one).
 func (s *Schema) Kind(field string) string {
-	if t := s.Types[field]; t != nil {
-		if t.Numeric() {
-			return "number"
-		}
-		return t.Kind
-	}
-	if field == s.Agent.CreatedAt || field == s.Agent.UpdatedAt || field == s.Agent.Expires {
+	switch field {
+	case MetaCreated, MetaUpdated:
 		return "date"
+	case MetaCreatedBy, MetaUpdatedBy:
+		return "text"
 	}
-	if f := s.Field(field); f != nil {
-		switch f.Inferred {
-		case "int", "real":
+	if f := s.byName[field]; f != nil {
+		switch {
+		case f.Type.Numeric():
 			return "number"
-		case "date":
+		case f.Type.Temporal():
+			return "date"
+		case f.Type.Kind == "bool" || f.Type.Kind == "enum":
+			return f.Type.Kind
+		}
+		return "text"
+	}
+	if f := s.Info(field); f != nil {
+		switch f.Inferred {
+		case "int", "decimal":
+			return "number"
+		case "date", "datetime":
 			return "date"
 		}
 	}
 	return "text"
 }
 
-var knownDescriptors = map[string]bool{
-	"%rec": true, "%key": true, "%type": true, "%typedef": true, "%mandatory": true,
-	"%unique": true, "%prohibit": true, "%allowed": true, "%singular": true, "%size": true,
-	"%sort": true, "%auto": true, "%doc": true,
-}
-
-func fieldList(v string) []string {
-	return strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == ',' })
-}
-
-// Compile builds the schema of a record set.
-func Compile(set *rec.RecordSet) *Schema {
-	s := &Schema{Name: set.Name, Types: map[string]*Type{}, Agent: DefaultAgentFields, Refs: map[string]ExtRef{}, Lists: map[string]string{},
-		FieldDocs: map[string]string{}, ValueDocs: map[string]map[string]string{}, Derived: map[string]Derive{},
-		declared: map[string]bool{}, Records: len(set.Records)}
-	if set.Descriptor != nil {
-		s.line = set.Descriptor.Line
-		s.compileDescriptor(set.Descriptor)
+// TypeOf returns the declared type of a field (of each item, for lists), or
+// nil.
+func (s *Schema) TypeOf(field string) *Type {
+	if f := s.byName[field]; f != nil {
+		return f.Type
 	}
-	s.checkDerivedCycles()
-	s.infer(set.Records)
-	s.checkDocs()
-	s.checkDerived()
-	known := s.Sort[:0] // sort-invalido RN-2: unknown fields warn and are dropped
-	for _, f := range s.Sort {
-		if s.Known(f) {
-			known = append(known, f)
-		} else {
-			s.issue("%sort", f, fmt.Sprintf("%%sort field %s is not a field of %s; it is ignored", f, s.Name), true)
+	return nil
+}
+
+// ---- compile ----
+
+// Compile builds the schema of a document. path is the file (for the type
+// name when there is no %type, and to resolve references); it may be "".
+func Compile(d *arec.Document, path string) *Schema {
+	s := &Schema{byName: map[string]*FieldDef{}, Path: path, Open: true}
+	if path != "" {
+		s.Name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
+	recs := d.Records()
+	s.Records = len(recs)
+	seen := map[string]int{}
+	var sortNode *arec.Node
+	var keyNode *arec.Node
+	for _, n := range d.Header() {
+		n := n
+		if s.line == 0 {
+			s.line = n.Line
+		}
+		if n.Name != "%field" {
+			if prev, dup := seen[n.Name]; dup {
+				s.issueAt(n.Line, n.Name, "", fmt.Sprintf("%s appears twice (first at line %d); only one is allowed", n.Name, prev))
+				continue
+			}
+			seen[n.Name] = n.Line
+		}
+		switch n.Name {
+		case "%agentrec":
+		case "%type":
+			if !arec.ValidFieldName(n.Value) {
+				s.issueAt(n.Line, "%type", "", fmt.Sprintf("invalid type name %q (use letters, digits and '_', starting with a letter)", n.Value))
+			} else {
+				s.Name = n.Value
+			}
+			for _, c := range n.Children {
+				if c.Name == "doc" {
+					s.Doc = c.Value
+				} else {
+					s.issueAt(c.Line, "%type", "", fmt.Sprintf("unknown property %q of %%type (only doc)", c.Name))
+				}
+			}
+		case "%key":
+			keyNode = &n
+		case "%sort":
+			sortNode = &n
+		case "%field":
+			s.Open = false
+			s.compileField(n)
+		default:
+			s.issueAt(n.Line, n.Name, "", fmt.Sprintf("unknown directive %s; directives: %%agentrec, %%type, %%key, %%sort, %%field", n.Name))
+		}
+		if n.Name != "%field" && n.Name != "%type" && len(n.Children) > 0 {
+			s.issueAt(n.Children[0].Line, n.Name, "", fmt.Sprintf("%s has no properties", n.Name))
 		}
 	}
-	s.Sort = known
+	s.checkFields() // before inference: derived fields in a cycle are dropped
+	s.infer(recs)
+	if keyNode != nil {
+		s.compileKey(*keyNode)
+	}
+	s.sortInferred()
+	if sortNode != nil {
+		s.compileSort(*sortNode)
+	}
+	if s.Supersedes != "" && s.Key == "" {
+		s.warnAt(s.byName[s.Supersedes].Line, "%field", s.Supersedes, "supersedes needs %key; superseded records are not hidden")
+	}
 	return s
 }
 
-func (s *Schema) issue(rule, field, msg string, warning bool) {
-	s.issueAt(s.line, rule, field, msg, warning)
-}
-
-// issueAt reports a descriptor problem at a given line (0 = the descriptor's).
-func (s *Schema) issueAt(line int, rule, field, msg string, warning bool) {
+func (s *Schema) issueAt(line int, rule, field, msg string) {
 	if line == 0 {
 		line = s.line
 	}
-	s.Issues = append(s.Issues, Issue{Line: line, Type: s.Name, Field: field, Rule: rule, Msg: msg, Warning: warning})
+	s.Issues = append(s.Issues, Issue{Line: line, Type: s.Name, Field: field, Rule: rule, Msg: msg})
 }
 
-// fieldListDescriptors take a list of field names separated by blanks.
-var fieldListDescriptors = map[string]bool{"%mandatory": true, "%prohibit": true, "%unique": true, "%singular": true, "%allowed": true, "%sort": true, "%auto": true}
+func (s *Schema) warnAt(line int, rule, field, msg string) {
+	s.issueAt(line, rule, field, msg)
+	s.Issues[len(s.Issues)-1].Warning = true
+}
 
-func (s *Schema) compileDescriptor(d *rec.Block) {
-	typedefs := map[string]string{}
-	var typeDecls []rec.Field
-	for _, f := range d.Fields() {
-		if f.Name == "%typedef" {
-			parts := strings.Fields(f.Value)
-			if len(parts) < 2 {
-				s.issue("%typedef", "", "%typedef needs a name and a type", false)
-				continue
-			}
-			typedefs[parts[0]] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(f.Value), parts[0]))
+func (s *Schema) compileField(n arec.Node) {
+	parts := strings.Fields(n.Value)
+	if len(parts) < 2 {
+		s.issueAt(n.Line, "%field", "", fmt.Sprintf("%%field needs a name and a type, e.g. '%%field status enum required'; types: %s", strings.Join(Kinds, ", ")))
+		return
+	}
+	name := parts[0]
+	if !arec.ValidFieldName(name) {
+		s.issueAt(n.Line, "%field", "", fmt.Sprintf("invalid field name %q (use letters, digits and '_', starting with a letter)", name))
+		return
+	}
+	if prev := s.byName[name]; prev != nil {
+		s.issueAt(n.Line, "%field", name, fmt.Sprintf("%s is declared twice (first at line %d)", name, prev.Line))
+		return
+	}
+	f := &FieldDef{Name: name, Line: n.Line}
+	rest := parts[1:]
+	if rest[0] == "list" {
+		f.List = true
+		rest = rest[1:]
+		if len(rest) == 0 {
+			s.issueAt(n.Line, "%field", name, "list needs the type of the items, e.g. 'list ref'")
+			return
 		}
 	}
-	var lookup func(name string, depth int) (*Type, error)
-	lookup = func(name string, depth int) (*Type, error) {
-		desc, ok := typedefs[name]
-		if !ok {
-			return nil, fmt.Errorf("unknown type %q", name)
-		}
-		if depth > 10 {
-			return nil, fmt.Errorf("typedef %q is recursive", name)
-		}
-		return parseType(desc, func(n string) (*Type, error) { return lookup(n, depth+1) })
+	kind := rest[0]
+	switch {
+	case kind == "list":
+		s.issueAt(n.Line, "%field", name, "a list of lists is not supported")
+		return
+	case !knownKind(kind):
+		s.issueAt(n.Line, "%field", name, fmt.Sprintf("unknown type %q; types: %s", kind, strings.Join(Kinds, ", ")))
+		return
+	case f.List && kind == "text":
+		s.issueAt(n.Line, "%field", name, "list items have one line each: use 'list line' instead of 'list text'")
+		return
 	}
-	declare := func(names ...string) {
-		for _, n := range names {
-			s.declared[n] = true
-		}
-	}
-	sortSeen := false
-	for _, f := range d.Fields() {
-		v := strings.TrimSpace(f.Value)
-		if fieldListDescriptors[f.Name] && strings.Contains(v, ",") {
-			s.issueAt(d.FieldLine(f.Name, &f.Value), f.Name, "", fmt.Sprintf("%s separates field names with spaces; GNU recutils refuses the commas in %q", f.Name, v), true)
-		}
-		switch f.Name {
-		case "%rec", "%typedef":
-		case "%key":
-			s.Key = v
-			declare(v)
-		case "%mandatory":
-			s.Mandatory = append(s.Mandatory, fieldList(v)...)
-			declare(fieldList(v)...)
-		case "%prohibit":
-			s.Prohibit = append(s.Prohibit, fieldList(v)...)
-			declare(fieldList(v)...) // known, so writes get the "prohibited" message
-		case "%unique":
-			s.Unique = append(s.Unique, fieldList(v)...)
-			declare(fieldList(v)...)
-		case "%singular":
-			s.Singular = append(s.Singular, fieldList(v)...)
-			declare(fieldList(v)...)
-		case "%allowed":
-			s.Allowed = append(s.Allowed, fieldList(v)...)
-			declare(fieldList(v)...)
-		case "%sort":
-			if sortSeen {
-				s.issueAt(d.FieldLine(f.Name, &f.Value), "%sort", "", "only one %sort is allowed (GNU recutils refuses a second one); the fields are added to the first", true)
-			}
-			sortSeen = true
-			for _, name := range fieldList(v) {
-				if rec.ValidFieldName(name) {
-					s.Sort = append(s.Sort, name)
-					continue
-				}
-				// e.g. -data (sort-invalido RN-1)
-				msg := fmt.Sprintf("%%sort value %q is not a field name", name)
-				if rest := strings.TrimPrefix(name, "-"); rest != name && rec.ValidFieldName(rest) {
-					msg += fmt.Sprintf(": %%sort only sorts ascending; for descending order, query with --sort -%s (MCP sort: \"-%s\")", rest, rest)
-				}
-				s.issueAt(d.FieldLine(f.Name, &f.Value), "%sort", strings.TrimLeft(name, "-+"), msg, false)
-			}
-		case "%auto":
-			s.Auto = append(s.Auto, fieldList(v)...)
-			declare(fieldList(v)...)
-		case "%doc":
-			s.Doc = v
-		case "%size":
-			parts := strings.Fields(v)
-			op, num := "=", ""
-			switch len(parts) {
-			case 1:
-				num = parts[0]
-			case 2:
-				op, num = parts[0], parts[1]
-			}
-			n, err := strconv.Atoi(num)
-			if err != nil || !map[string]bool{"<": true, "<=": true, ">": true, ">=": true, "=": true}[op] {
-				s.issue("%size", "", "invalid %size; use e.g. '%size: <= 100'", false)
-				continue
-			}
-			s.Size = &SizeRule{Op: op, N: n}
-		case "%type", "%agentrec_type":
-			typeDecls = append(typeDecls, f)
+	f.Type = &Type{Kind: kind}
+	for _, o := range rest[1:] {
+		switch o {
+		case "required":
+			f.Required = true
+		case "unique":
+			f.Unique = true
 		default:
-			if strings.HasPrefix(f.Name, "%agentrec_") {
-				s.agentDescriptor(f.Name, v)
-			} else if !knownDescriptors[f.Name] {
-				s.NotEnforced = append(s.NotEnforced, f.Name)
+			s.issueAt(n.Line, "%field", name, fmt.Sprintf("unknown option %q; options after the type: required, unique (the rest goes in indented properties)", o))
+		}
+	}
+	for _, c := range n.Children {
+		s.compileProperty(f, c)
+	}
+	if kind == "enum" && len(f.Type.Values) == 0 {
+		s.issueAt(n.Line, "%field", name, fmt.Sprintf("enum needs its values: add '  values:' and one value per line below %s", name))
+	}
+	if kind == "ref" && len(f.Targets) == 0 {
+		s.issueAt(n.Line, "%field", name, "ref needs a destination: '  record: other.arec' or '  file: folder/{}.md'")
+	}
+	s.Fields = append(s.Fields, f)
+	s.byName[name] = f
+}
+
+// properties allowed per kind ("" = any kind)
+var propKinds = map[string][]string{
+	"doc": nil, "values": {"enum"}, "record": {"ref"}, "file": {"ref"}, "broken": {"ref"},
+	"derive": nil, "role": nil, "auto": {"int", "uuid", "date", "datetime"},
+}
+
+func (s *Schema) compileProperty(f *FieldDef, c arec.Node) {
+	kinds, known := propKinds[c.Name]
+	if !known {
+		s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("unknown property %q; properties: doc, values, record, file, broken, derive, role, auto", c.Name))
+		return
+	}
+	if kinds != nil && !slices.Contains(kinds, f.Type.Kind) {
+		s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("%s does not apply to a %s field (only %s)", c.Name, f.Type.Kind, strings.Join(kinds, ", ")))
+		return
+	}
+	v := c.Value
+	switch c.Name {
+	case "doc":
+		f.Doc = v
+	case "values":
+		if v != "" || len(c.Children) == 0 {
+			s.issueAt(c.Line, "%field", f.Name, "write the values one per line below 'values:', each as 'value' or 'value: documentation'")
+			return
+		}
+		for _, e := range c.Children {
+			val := NFC(e.Name)
+			switch {
+			case !ValidEnumValue(val):
+				s.issueAt(e.Line, "%field", f.Name, fmt.Sprintf("invalid enum value %q (letters, digits, '-' and '_'; no spaces)", e.Name))
+			case f.Type.Has(val):
+				s.issueAt(e.Line, "%field", f.Name, fmt.Sprintf("enum value %q appears twice", e.Name))
+			case len(e.Children) > 0:
+				s.issueAt(e.Children[0].Line, "%field", f.Name, "an enum value has no properties")
+			default:
+				f.Type.Values = append(f.Type.Values, EnumValue{Value: val, Doc: e.Value, Line: e.Line})
+			}
+		}
+	case "record":
+		if !strings.HasSuffix(v, ".arec") {
+			s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("record needs an .arec file, got %q", v))
+			return
+		}
+		f.Targets = append(f.Targets, Target{Kind: "record", Path: v, Line: c.Line})
+	case "file":
+		if !strings.Contains(v, "{}") {
+			s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("file needs a pattern with {} for the value, e.g. 'notes/{}.md'; got %q", v))
+			return
+		}
+		f.Targets = append(f.Targets, Target{Kind: "file", Path: v, Line: c.Line})
+	case "broken":
+		switch v {
+		case "warn":
+			f.Warn = true
+		case "error":
+		default:
+			s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("broken is error or warn, got %q", v))
+		}
+	case "derive":
+		src, pattern, _ := strings.Cut(strings.TrimSpace(v), " ")
+		pattern = strings.TrimSpace(pattern)
+		if !arec.ValidFieldName(src) || pattern == "" {
+			s.issueAt(c.Line, "%field", f.Name, "derive needs the source field and a regex, e.g. 'derive: chave ^([^@]+)@'")
+			return
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("invalid regex /%s/: %v", pattern, err))
+			return
+		}
+		f.Derive = &Derive{Source: src, Re: re}
+	case "role":
+		switch v {
+		case RoleExpires, RoleSupersedes:
+			f.Role = v
+		default:
+			s.issueAt(c.Line, "%field", f.Name, fmt.Sprintf("unknown role %q; roles: expires, supersedes", v))
+		}
+	case "auto":
+		if v != "" && v != "true" {
+			s.issueAt(c.Line, "%field", f.Name, "auto takes no value (or true)")
+			return
+		}
+		f.Auto = true
+	}
+}
+
+func (s *Schema) compileKey(n arec.Node) {
+	k := n.Value
+	switch {
+	case strings.Contains(k, "+"):
+		s.issueAt(n.Line, "%key", "", "composite keys are not supported yet; use one field (a derived field can extract parts of it)")
+		return
+	case !arec.ValidFieldName(k):
+		s.issueAt(n.Line, "%key", "", fmt.Sprintf("%%key needs one field name, got %q", k))
+		return
+	}
+	if f := s.byName[k]; f != nil {
+		switch {
+		case f.List:
+			s.issueAt(n.Line, "%key", k, "the key cannot be a list")
+			return
+		case f.Derive != nil:
+			s.issueAt(n.Line, "%key", k, "the key cannot be a derived field")
+			return
+		}
+	} else if !s.Open {
+		s.issueAt(n.Line, "%key", k, fmt.Sprintf("%%key %s is not a declared field", k))
+		return
+	}
+	s.Key = k
+}
+
+func (s *Schema) compileSort(n arec.Node) {
+	for _, p := range strings.Fields(n.Value) {
+		k := SortKey{Field: strings.TrimPrefix(p, "-"), Desc: strings.HasPrefix(p, "-")}
+		switch {
+		case !arec.ValidFieldName(k.Field) && !IsMeta(k.Field):
+			s.issueAt(n.Line, "%sort", "", fmt.Sprintf("%%sort value %q is not a field (use field or -field)", p))
+		case !s.Known(k.Field):
+			s.warnAt(n.Line, "%sort", k.Field, fmt.Sprintf("%%sort field %s is not a field of %s; it is ignored", k.Field, s.Name))
+		default:
+			s.Sort = append(s.Sort, k)
+		}
+	}
+}
+
+// checkFields checks rules that involve several fields or properties.
+func (s *Schema) checkFields() {
+	for _, f := range s.Fields {
+		if f.Derive != nil {
+			src := s.byName[f.Derive.Source]
+			switch {
+			case f.Required:
+				s.issueAt(f.Line, "%field", f.Name, "a derived field is computed, so it cannot be required")
+			case f.Role != "" || f.Auto:
+				s.issueAt(f.Line, "%field", f.Name, "a derived field cannot have role or auto")
+			case f.Derive.Source == f.Name:
+				s.issueAt(f.Line, "%field", f.Name, "a field cannot be derived from itself")
+				f.Derive = nil
+			case src == nil:
+				s.issueAt(f.Line, "%field", f.Name, fmt.Sprintf("derive source %s is not a declared field", f.Derive.Source))
+				f.Derive = nil
+			}
+		}
+		switch f.Role {
+		case RoleExpires:
+			switch {
+			case f.Type.Kind != "datetime" || f.List:
+				s.issueAt(f.Line, "%field", f.Name, "role expires needs a datetime field")
+			case s.Expires != "":
+				s.issueAt(f.Line, "%field", f.Name, fmt.Sprintf("role expires is already %s", s.Expires))
+			default:
+				s.Expires = f.Name
+			}
+		case RoleSupersedes:
+			switch {
+			case f.Type.Kind != "ref":
+				s.issueAt(f.Line, "%field", f.Name, "role supersedes needs a ref (or list ref) field")
+			case s.Supersedes != "":
+				s.issueAt(f.Line, "%field", f.Name, fmt.Sprintf("role supersedes is already %s", s.Supersedes))
+			case !s.selfTarget(f):
+				s.issueAt(f.Line, "%field", f.Name, "role supersedes needs 'record:' pointing to this same file")
+			default:
+				s.Supersedes = f.Name
 			}
 		}
 	}
-	gnuTyped := map[string]string{} // fields typed with %type, which GNU checks on the whole line
-	defer func() {
-		// listas-e-objetos RN-10: GNU recutils checks %type against the whole
-		// line, so a one-line list can only carry an item type agentrec reads
-		for name, kind := range gnuTyped {
-			if s.Lists[name] != "" && kind != "line" {
-				s.issue("%type", name, fmt.Sprintf("%s is a one-line list: GNU recutils would check %%type against the whole line; declare the item type with '%%agentrec_type: %s ...' instead", name, name), false)
-			}
-		}
-	}()
-	for _, f := range typeDecls {
-		v := strings.TrimSpace(f.Value)
-		sp := strings.IndexAny(v, " \t")
-		if sp < 0 {
-			s.issue("%type", "", fmt.Sprintf("%%type %q needs field names and a type", v), false)
+	s.checkDeriveCycles()
+}
+
+// selfTarget reports whether a ref field points to its own file.
+func (s *Schema) selfTarget(f *FieldDef) bool {
+	for _, t := range f.Targets {
+		if t.Kind != "record" {
 			continue
 		}
-		t, err := parseType(v[sp+1:], func(n string) (*Type, error) { return lookup(n, 0) })
-		for _, name := range strings.Split(v[:sp], ",") {
-			if err != nil {
-				s.issue("%type", name, err.Error(), false)
-				continue
-			}
-			s.Types[name] = t
-			declare(name)
-			if f.Name == "%type" {
-				gnuTyped[name] = t.Kind
-			}
-			if t.Kind == "regexp" && t.Re == nil {
-				s.issue("%type", name, fmt.Sprintf("pattern /%s/ is not supported by agentrec and will not be checked", t.ReSrc), true)
-			}
-		}
-	}
-}
-
-func (s *Schema) agentDescriptor(name, v string) {
-	if name == "%agentrec_ref" {
-		parts := strings.Fields(v)
-		warn := false
-		if n := len(parts); n >= 3 && (parts[n-1] == "warn" || parts[n-1] == "error") {
-			warn = parts[n-1] == "warn"
-			parts = parts[:n-1]
-		}
-		if len(parts) < 2 || len(parts) > 3 || !rec.ValidFieldName(parts[0]) {
-			s.issue(name, "", "%agentrec_ref needs a field, a file, optionally a type and optionally warn, e.g. '%agentrec_ref: Origem canais.rec Canal warn'", false)
-			return
-		}
-		ref := ExtRef{File: parts[1], Warn: warn}
-		if len(parts) == 3 {
-			ref.Type = parts[2]
-		}
-		s.Refs[parts[0]] = ref
-		s.declared[parts[0]] = true
-		return
-	}
-	switch name {
-	case "%agentrec_list":
-		parts := strings.Fields(v)
-		if len(parts) == 0 || !rec.ValidFieldName(parts[0]) {
-			s.issue(name, "", "%agentrec_list needs a field and optionally a separator, e.g. '%agentrec_list: Tags ,'", false)
-			return
-		}
-		field := parts[0]
-		sep := strings.TrimSpace(strings.TrimPrefix(v, field))
-		if old, dup := s.Lists[field]; dup && old != sep {
-			s.issue(name, field, fmt.Sprintf("%s is declared twice with different separators; the last one (%q) is used", field, sep), true)
-		}
-		s.Lists[field] = sep
-		s.declared[field] = true
-		return
-	case "%agentrec_derive":
-		parts := strings.Fields(v)
-		if len(parts) < 3 || !rec.ValidFieldName(parts[0]) || !rec.ValidFieldName(parts[1]) {
-			s.issue(name, "", "%agentrec_derive needs a field, the source field and a regex, e.g. '%agentrec_derive: Item Id ^([^@]+)'", false)
-			return
-		}
-		field, source := parts[0], parts[1]
-		pattern := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(v, field)), source))
-		re, err := regexp.Compile(pattern)
-		switch {
-		case err != nil:
-			s.issue(name, field, fmt.Sprintf("invalid regex /%s/ for %s: %v", pattern, field, err), false)
-			return
-		case field == source:
-			s.issue(name, field, fmt.Sprintf("%s cannot be derived from itself", field), false)
-			return
-		}
-		s.Derived[field] = Derive{Source: source, Re: re}
-		s.declared[field] = true
-		return
-	case "%agentrec_doc":
-		target, text, _ := strings.Cut(v, " ")
-		text = strings.Join(strings.Fields(text), " ") // continuation lines become spaces
-		field, value, isValue := strings.Cut(target, ".")
-		if !rec.ValidFieldName(field) || (isValue && value == "") {
-			s.issue(name, "", "%agentrec_doc needs FIELD or FIELD.value and a text, e.g. '%agentrec_doc: Status.regra confirmed several times'", false)
-			return
-		}
-		if text == "" {
-			s.issue(name, field, fmt.Sprintf("%%agentrec_doc for %s has no text", target), true)
-			return
-		}
-		if slices.Contains(s.docOrder, target) {
-			s.issue(name, field, fmt.Sprintf("%s is documented twice; the last text is used", target), true)
-		}
-		if isValue {
-			if s.ValueDocs[field] == nil {
-				s.ValueDocs[field] = map[string]string{}
-			}
-			s.ValueDocs[field][value] = text
-		} else {
-			s.FieldDocs[field] = text
-		}
-		s.docOrder = append(s.docOrder, target)
-		return
-	case "%agentrec_nested":
-		for _, p := range strings.Fields(v) {
-			if !rec.ValidFieldName(p) {
-				s.issue(name, "", fmt.Sprintf("%%agentrec_nested: %q is not a field prefix", p), false)
-				continue
-			}
-			s.Nested = append(s.Nested, p)
-		}
-		return
-	}
-	if !rec.ValidFieldName(v) {
-		s.issue(name, "", fmt.Sprintf("%s must name a field", name), false)
-		return
-	}
-	switch name {
-	case "%agentrec_created_by":
-		s.Agent.CreatedBy = v
-	case "%agentrec_created_at":
-		s.Agent.CreatedAt = v
-	case "%agentrec_updated_by":
-		s.Agent.UpdatedBy = v
-	case "%agentrec_updated_at":
-		s.Agent.UpdatedAt = v
-	case "%agentrec_expires":
-		s.Agent.Expires = v
-	case "%agentrec_supersedes":
-		s.Agent.Supersedes = v
-	default:
-		s.issue(name, "", fmt.Sprintf("unknown agentrec descriptor %s", name), true)
-	}
-}
-
-func (s *Schema) infer(records []*rec.Block) {
-	byName := map[string]*FieldInfo{}
-	var order []string
-	derived := make([]string, 0, len(s.Derived))
-	for f := range s.Derived {
-		derived = append(derived, f)
-	}
-	sort.Strings(derived)
-	for _, r := range records {
-		count := map[string]int{}
-		see := func(name string, items []string) {
-			fi := byName[name]
-			if fi == nil {
-				fi = &FieldInfo{Name: name}
-				byName[name] = fi
-				order = append(order, name)
-			}
-			for _, v := range items {
-				if strings.Contains(v, "\n") {
-					fi.MultiLn = true
-				}
-				if !fi.TooMany && !contains(fi.Distinct, v) {
-					if len(fi.Distinct) == maxDistinct {
-						fi.TooMany = true
-					} else {
-						fi.Distinct = append(fi.Distinct, v)
-					}
-				}
-				fi.Inferred = mergeKind(fi.Inferred, valueKind(v))
-			}
-		}
-		for _, f := range r.Fields() {
-			if _, isDerived := s.Derived[f.Name]; isDerived {
-				continue // a stored derived field is an error (validate); its value is computed
-			}
-			count[f.Name]++
-			items := []string{f.Value}
-			if sep := s.Lists[f.Name]; sep != "" {
-				items = SplitList(f.Value, sep)
-				count[f.Name] += len(items) // one-line lists are lists
-			}
-			see(f.Name, items)
-		}
-		for _, name := range derived { // derived fields are inferred like stored ones (D-2)
-			if vals := s.derive(r, s.Derived[name]); len(vals) > 0 {
-				count[name] = len(vals)
-				see(name, vals)
-			}
-		}
-		for n, c := range count {
-			byName[n].Count++
-			if c > 1 {
-				byName[n].Multi = true
-			}
-		}
-	}
-	if s.Key != "" && byName[s.Key] != nil {
-		s.Fields = append(s.Fields, byName[s.Key])
-	}
-	for _, n := range order {
-		if n != s.Key {
-			s.Fields = append(s.Fields, byName[n])
-		}
-	}
-}
-
-func contains(xs []string, v string) bool {
-	for _, x := range xs {
-		if x == v {
+		if s.Path == "" || filepath.Base(t.Path) == filepath.Base(s.Path) && filepath.Clean(filepath.Join(filepath.Dir(s.Path), t.Path)) == filepath.Clean(s.Path) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *Schema) checkDeriveCycles() {
+	var cyclic []*FieldDef
+	for _, f := range s.Fields {
+		seen := map[string]bool{}
+		for cur := f; cur != nil && cur.Derive != nil && !seen[cur.Name]; cur = s.byName[cur.Derive.Source] {
+			seen[cur.Name] = true
+			if cur.Derive.Source == f.Name {
+				cyclic = append(cyclic, f) // every field of the cycle is rejected
+				break
+			}
+		}
+	}
+	for _, f := range cyclic {
+		s.issueAt(f.Line, "%field", f.Name, fmt.Sprintf("%s is part of a cycle of derived fields", f.Name))
+		f.Derive = nil
+	}
+}
+
+// ---- inference ----
+
+func (s *Schema) infer(records []*arec.Block) {
+	byName := map[string]*FieldInfo{}
+	var order []string
+	see := func(name string, items []string) *FieldInfo {
+		fi := byName[name]
+		if fi == nil {
+			fi = &FieldInfo{Name: name}
+			byName[name] = fi
+			order = append(order, name)
+		}
+		fi.Count++
+		for _, v := range items {
+			if strings.Contains(v, "\n") {
+				fi.MultiLn = true
+			}
+			if !fi.TooMany && !slices.Contains(fi.Distinct, v) {
+				if len(fi.Distinct) == maxDistinct {
+					fi.TooMany = true
+				} else {
+					fi.Distinct = append(fi.Distinct, v)
+				}
+			}
+			fi.Inferred = mergeKind(fi.Inferred, valueKind(v))
+		}
+		return fi
+	}
+	var derived []*FieldDef
+	for _, f := range s.Fields {
+		if f.Derive != nil {
+			derived = append(derived, f)
+		}
+	}
+	for _, r := range records {
+		for _, f := range r.Fields() {
+			if d := s.byName[f.Name]; d != nil && d.Derive != nil {
+				continue // a stored derived field is an error (validate)
+			}
+			fi := see(f.Name, f.Values())
+			fi.List = fi.List || f.List
+		}
+		for _, f := range derived {
+			if vals := s.derive(r, f.Derive); len(vals) > 0 {
+				see(f.Name, vals)
+			}
+		}
+	}
+	for _, n := range order {
+		s.Inferred = append(s.Inferred, byName[n])
+	}
+}
+
+// sortInferred puts the key first among the inferred fields (the key is
+// compiled after inference).
+func (s *Schema) sortInferred() {
+	sort.SliceStable(s.Inferred, func(i, j int) bool { return s.Inferred[i].Name == s.Key && s.Inferred[j].Name != s.Key })
 }
 
 func valueKind(v string) string {
@@ -716,18 +675,21 @@ func valueKind(v string) string {
 	case v == "":
 		return ""
 	}
-	if c := v[0]; (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' { // cheap pre-check
+	if c := v[0]; (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' {
 		if _, ok := ParseInt(v); ok {
 			return "int"
 		}
-		if _, ok := ParseReal(v); ok {
-			return "real"
+		if _, ok := ParseDecimal(v); ok {
+			return "decimal"
 		}
-		if _, _, ok := ParseDate(v); ok {
+		if _, ok := ParseDate(v); ok {
 			return "date"
 		}
+		if _, ok := ParseDateTime(v); ok {
+			return "datetime"
+		}
 	}
-	if l := strings.ToLower(v); l == "true" || l == "false" || l == "yes" || l == "no" {
+	if v == "true" || v == "false" {
 		return "bool"
 	}
 	return "line"
@@ -739,8 +701,8 @@ func mergeKind(a, b string) string {
 		return b
 	case b == "":
 		return a
-	case (a == "int" && b == "real") || (a == "real" && b == "int"):
-		return "real"
+	case (a == "int" && b == "decimal") || (a == "decimal" && b == "int"):
+		return "decimal"
 	case a == "text" || b == "text":
 		return "text"
 	}

@@ -13,7 +13,6 @@ import (
 
 func TestReadsRecfiles(t *testing.T) {
 	files, _ := filepath.Glob("../../testdata/rec/*.rec")
-	files = append(files, "../../testdata/memoria.rec")
 	if len(files) < 2 {
 		t.Fatal("no fixtures")
 	}

@@ -5,8 +5,8 @@
 
 ## Onde parei
 
-- Última tarefa concluída: 4 (etapa 2, `internal/legacy`).
-- Próxima ação: tarefa 5 (`schema` sobre `arec`), início da troca da base.
+- Última tarefa concluída: 13 (etapas 3 e 4 num commit só).
+- Próxima ação: tarefa 14 (CI sem recutils).
 - Em aberto: nada.
 - Linha de base: 109 testes e fuzz (`go test ./... -list .`) antes da troca. Os testes GNU
   removidos serão listados na tarefa 13.
@@ -49,51 +49,69 @@
 
 ### Etapa 3: troca da base (commit 3, só compila no fim)
 
-- [ ] 5. `schema`: `FieldDef`, tipos novos (D-9), compilação do cabeçalho (diretivas, opções,
+- [x] 5. `schema`: `FieldDef`, tipos novos (D-9), compilação do cabeçalho (diretivas, opções,
   propriedades, `values`, `record`/`file`, `broken`, `derive`, `role`, `auto`), arquivo aberto
   (RN-17), inferência para o `describe` e erros de esquema dos casos de borda. (cobre RN-2,
   RN-12 a RN-18, RN-20, RN-21, RN-24, RN-27 a RN-29)
   - Verificação: `go test ./internal/schema` com o exemplo da spec válido e um caso por erro de
     esquema.
-- [ ] 6. `schema` validate: tipos, `required`, `unique`, chave, campos não declarados, listas,
+- [x] 6. `schema` validate: tipos, `required`, `unique`, chave, campos não declarados, listas,
   referências `record`/`file` com `warn`, derivados gravados, `supersedes` (ciclos), `@` com data
   inválida e `enum` com NFC (D-7). (cobre RN-16, RN-18, RN-21, RN-24, RN-25, RN-28, RN-30,
   RN-31)
   - Verificação: testes de validação portados de `schema`, `ops/refs` e `ops/docs`, mais o CA-9
     (`origem` com canal, estudo e valor quebrado).
-- [ ] 7. `agent`: `@created`/`@updated` (ator sem espaço), expiração e substituição por `role`.
+- [x] 7. `agent`: `@created`/`@updated` (ator sem espaço), expiração e substituição por `role`.
   Campos virtuais `@created`, `@created_by`, `@updated` e `@updated_by` no `schema.Values`.
   (cobre RN-29 a RN-33)
   - Verificação: testes de proveniência, expiração e substituição portados (CA-12, CA-13).
-- [ ] 8. `query` e `render`: vírgula decimal nos operadores de um valor (D-6), campos `@`
+- [x] 8. `query` e `render`: vírgula decimal nos operadores de um valor (D-6), campos `@`
   virtuais, lista sempre como lista, `nested` removido. (cobre RN-19, RN-21, RN-32)
   - Verificação: `go test ./internal/query ./internal/render` portados, mais o `-w 'ficaram >
     72,5'`.
-- [ ] 9. `ops`: porta para `arec`/`FieldDef`; `Request.Type` removido; escrita com vírgula
+- [x] 9. `ops`: porta para `arec`/`FieldDef`; `Request.Type` removido; escrita com vírgula
   decimal, divisão de `-s a,b` em listas, recusa de item com quebra de linha, `auto`, `%allowed`
   automático removido; `describe` com o esquema novo (RN-41); `expand` só com destinos `record`.
   (cobre RN-17, RN-19, RN-21 a RN-23, RN-26, RN-34, RN-35, RN-41)
   - Verificação: `go test ./internal/ops` portado, sem perder nenhum teste que não seja GNU.
-- [ ] 10. `store`: só `.arec`, com o erro que aponta o `import` (RN-5); `insert` em arquivo
+- [x] 10. `store`: só `.arec`, com o erro que aponta o `import` (RN-5); `insert` em arquivo
   inexistente cria `%agentrec 1`. (cobre RN-1, RN-5)
   - Verificação: CA-1 em teste.
-- [ ] 11. `cli` e `mcp`: `-t` oculto com erro (D-8), parâmetro `type` removido das ferramentas,
+- [x] 11. `cli` e `mcp`: `-t` oculto com erro (D-8), parâmetro `type` removido das ferramentas,
   textos de ajuda e instruções. (cobre RN-40)
   - Verificação: CA-2 em teste de ponta a ponta; `TestTools` do MCP portado.
-- [ ] 12. Remover `internal/rec`, os testes GNU e o `testdata` em `.rec` que não serve de entrada
+- [x] 12. Remover `internal/rec`, os testes GNU e o `testdata` em `.rec` que não serve de entrada
   para o import. Converter `testdata/memoria.rec` para `.arec`. `perf_test` (10 mil registros)
   no mesmo limite.
   - Verificação: `go vet ./... && go test ./...` passam. A contagem de testes é a linha de base
     menos os testes GNU listados aqui, mais os novos.
+  - Resultado: 110 testes e fuzz (linha de base: 111 com os 3 do binwatch da 0.3.2). Saíram 34:
+    - 5 de compatibilidade GNU: `TestGNUCompat`, `TestGNUValueSemantics`, `TestAgentFieldsGNU`,
+      `TestExternalRefGNU`, `TestListsNestedGNU`;
+    - 11 do pacote `rec`, cobertos pelos novos do `arec` (`TestForms`, `TestPreservation`,
+      `TestSyntaxIssues`, `TestSetOrder`, `TestNewAndInsert`, `TestNoFinalNewline`, fuzz);
+    - os de recursos que mudaram de forma, com substituto: listas numa linha e `TestSplitItems`
+      → `TestListRead/Write/Aggregate`; `TestInvalidSort*` → `TestSortDirectives`;
+      `TestNested` → `TestObjectsAreFlattened`; `TestTypeRequired` → `TestTypeFromFileName` e
+      o `-t` no teste da CLI; `TestSyntaxErrorBlocksWrite` → `TestNotArecRefused`;
+      `TestExpandReviewFixes` → `TestExpandSeveralTargets`; `TestCompileDescriptors` →
+      `TestCompileExample`/`TestHeaderErrors`;
+    - os de recursos removidos: `TestProhibit` e `TestAllowedGetsProvenance` (no lugar,
+      `TestProvenanceNeedsNoDeclaration`).
+    - `perf_test` (10 mil registros) passa no limite de 500 ms.
 
 ### Etapa 4: import (commit 4)
 
-- [ ] 13. `import` de `.rec` via `legacy`: conversão da RN-37, `--type` obrigatório com vários
+- [x] 13. `import` de `.rec` via `legacy`: conversão da RN-37, `--type` obrigatório com vários
   tipos, avisos da RN-38 (inclusive `%agentrec_nested`) e caminhos `.rec` em referências
   convertidos para `.arec` (RN-39). CSV, JSON e JSONL gravam `.arec` com `%field` e os tipos novos
   (D-13). (cobre RN-36 a RN-39)
   - Verificação: testes do importer portados, mais um `.rec` com todos os descritores do agentrec,
     convertido e validado.
+  - Resultado: feita junto com a etapa 3 (commit 3), porque a fixture `testdata/memoria.arec`
+    dos testes é gerada pelo import do antigo `memoria.rec` (agora em `testdata/rec/`). O import
+    passou a ler `--type` como seleção do tipo do recfile, e o nome do tipo de CSV/JSON vem do
+    `-o` ou do arquivo de origem quando não há `--type`.
 
 ### Etapa 5: CI (commit 5)
 

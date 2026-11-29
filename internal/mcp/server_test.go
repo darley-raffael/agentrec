@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/darley-raffael/agentrec/internal/arec"
 	"github.com/darley-raffael/agentrec/internal/ops"
-	"github.com/darley-raffael/agentrec/internal/rec"
 	"github.com/darley-raffael/agentrec/internal/store"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -48,8 +48,8 @@ func call(t *testing.T, cs *sdk.ClientSession, name string, args map[string]any)
 }
 
 func TestTools(t *testing.T) {
-	f := filepath.Join(t.TempDir(), "facts.rec")
-	_ = os.WriteFile(f, []byte("%rec: Fact\n%key: Id\n%type: Confidence enum high low\n\nId: f1\nText: Uses Go\nConfidence: high\n"), 0o644)
+	f := filepath.Join(t.TempDir(), "facts.arec")
+	_ = os.WriteFile(f, []byte("%agentrec 1\n%type Fact\n%key Id\n\n%field Id line\n%field Text line\n%field Confidence enum\n  values:\n    high\n    low\n\nId: f1\nText: Uses Go\nConfidence: high\n"), 0o644)
 	cs := connect(t, f)
 
 	tools, err := cs.ListTools(context.Background(), nil)
@@ -132,7 +132,7 @@ func TestTools(t *testing.T) {
 		}
 	}
 	data, _ := os.ReadFile(f)
-	if !strings.Contains(string(data), "Created_by: mcp:tester") {
+	if !strings.Contains(string(data), " mcp:tester\n") || !strings.Contains(string(data), "@created: ") {
 		t.Fatalf("actor from clientInfo missing:\n%s", data)
 	}
 
@@ -153,8 +153,8 @@ func TestTools(t *testing.T) {
 
 func TestUpsert(t *testing.T) { // RN-14, CA-17
 	dir := t.TempDir()
-	const start = "%rec: Fact\n%key: Id\n%type: Confidence enum high low\n\nId: f1\nText: Uses Go\nConfidence: high\nTags: a\n"
-	viaMCP, viaOps := filepath.Join(dir, "mcp.rec"), filepath.Join(dir, "ops.rec")
+	const start = "%agentrec 1\n%type Fact\n%key Id\n\n%field Id line\n%field Text line\n%field Confidence enum\n  values:\n    high\n    low\n%field Tags list line\n\nId: f1\nText: Uses Go\nConfidence: high\nTags:\n  - a\n"
+	viaMCP, viaOps := filepath.Join(dir, "mcp.arec"), filepath.Join(dir, "ops.arec")
 	_ = os.WriteFile(viaMCP, []byte(start), 0o644)
 	_ = os.WriteFile(viaOps, []byte(start), 0o644)
 	cs := connect(t, viaMCP)
@@ -167,8 +167,8 @@ func TestUpsert(t *testing.T) { // RN-14, CA-17
 		if isErr || out != wantOut {
 			t.Fatalf("mcp upsert %d: %q", i, out)
 		}
-		if _, err := store.Write(viaOps, false, store.Options{}, func(d *rec.Document) (string, error) {
-			return ops.Upsert(d, ops.Request{Record: inputs[i]}, ops.Env{Actor: "agent:x"})
+		if _, err := store.Write(viaOps, false, store.Options{}, func(d *arec.Document) (string, error) {
+			return ops.Upsert(d, ops.Request{Record: inputs[i]}, ops.Env{Actor: "agent:x", Path: viaOps})
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +187,7 @@ func TestUpsert(t *testing.T) { // RN-14, CA-17
 func stripTimes(s string) string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
-		if !strings.HasPrefix(l, "Created_at:") && !strings.HasPrefix(l, "Updated_at:") {
+		if !strings.HasPrefix(l, "@") {
 			out = append(out, l)
 		}
 	}
@@ -196,14 +196,14 @@ func stripTimes(s string) string {
 
 func TestExpandAndRefs(t *testing.T) { // consultas-e-referencias CA-10, CA-11 via MCP
 	dir := t.TempDir()
-	a, c := filepath.Join(dir, "a.rec"), filepath.Join(dir, "c.rec")
-	_ = os.WriteFile(a, []byte("%rec: A\n%key: Id\n%agentrec_ref: Canal c.rec\n\nId: a1\nCanal: x\n"), 0o644)
-	_ = os.WriteFile(c, []byte("%rec: Canal\n%key: Id\n\nId: x\nNome: Xis\n"), 0o644)
+	a, c := filepath.Join(dir, "a.arec"), filepath.Join(dir, "c.arec")
+	_ = os.WriteFile(a, []byte("%agentrec 1\n%type A\n%key Id\n\n%field Id line\n%field Canal ref\n  record: c.arec\n\nId: a1\nCanal: x\n"), 0o644)
+	_ = os.WriteFile(c, []byte("%agentrec 1\n%type Canal\n%key Id\n\nId: x\nNome: Xis\n"), 0o644)
 	cs := connect(t, a)
 	if out, isErr := call(t, cs, "query", map[string]any{"expand": []any{"Canal"}, "format": "json"}); isErr || !strings.Contains(out, `"Nome": "Xis"`) {
 		t.Fatalf("expand: %s", out)
 	}
-	if out, isErr := call(t, cs, "insert", map[string]any{"record": map[string]any{"Id": "a2", "Canal": "y"}}); !isErr || !strings.Contains(out, `Canal "y" does not exist in c.rec`) {
+	if out, isErr := call(t, cs, "insert", map[string]any{"record": map[string]any{"Id": "a2", "Canal": "y"}}); !isErr || !strings.Contains(out, `"y" does not exist in c.arec`) {
 		t.Fatalf("external reference must be validated on writes: %s", out)
 	}
 	if out, _ := call(t, cs, "validate", nil); !strings.Contains(out, "0 errors, 0 warnings") {
@@ -212,57 +212,59 @@ func TestExpandAndRefs(t *testing.T) { // consultas-e-referencias CA-10, CA-11 v
 }
 
 func TestNearestMCP(t *testing.T) { // ajustes-do-piloto RN-5, RN-6
-	f := filepath.Join(t.TempDir(), "l.rec")
-	_ = os.WriteFile(f, []byte("%rec: L\n%type: Idade int\n\nV: a\nIdade: 3\n\nV: a\nIdade: 23\n\nV: b\nIdade: 30\n"), 0o644)
+	f := filepath.Join(t.TempDir(), "l.arec")
+	_ = os.WriteFile(f, []byte("%agentrec 1\n%type L\n\n%field V line\n%field Idade int\n\nV: a\nIdade: 3\n\nV: a\nIdade: 23\n\nV: b\nIdade: 30\n"), 0o644)
 	cs := connect(t, f)
 	if out, isErr := call(t, cs, "query", map[string]any{"nearest": "Idade=24", "per": []any{"V"}}); isErr || out != "L[2]{V|Idade}\na|23\nb|30\n" {
 		t.Fatalf("nearest: %q", out)
 	}
-	// ajustes-do-piloto CA-1 through MCP: a string or an array item with the separator
-	g := filepath.Join(t.TempDir(), "g.rec")
-	_ = os.WriteFile(g, []byte("%rec: A\n%key: Id\n%agentrec_list: T ,\n\nId: 1\nT: x\n"), 0o644)
+	// a string with commas is split into items; an array item keeps its comma (RN-22)
+	g := filepath.Join(t.TempDir(), "g.arec")
+	_ = os.WriteFile(g, []byte("%agentrec 1\n%type A\n%key Id\n\n%field Id line\n%field T list line\n%field Obs line\n\nId: 1\nT: x\n"), 0o644)
 	cs2 := connect(t, g)
-	for _, v := range []any{"C1,C2", []any{"C1,C2"}} {
+	for v, want := range map[any]string{"C1,C2": "T:\n  - C1\n  - C2\n"} {
 		if out, isErr := call(t, cs2, "upsert", map[string]any{"record": map[string]any{"Id": "1", "T": v}}); isErr {
 			t.Fatal(out)
 		}
-		if data, _ := os.ReadFile(g); !strings.Contains(string(data), "T: C1, C2\n") {
+		if data, _ := os.ReadFile(g); !strings.Contains(string(data), want) {
 			t.Fatalf("%v:\n%s", v, data)
 		}
 	}
-	// CA-3 through query: ';' escaped only in list columns
-	_ = os.WriteFile(g, []byte("%rec: A\n%key: Id\n%agentrec_list: T ,\n\nId: 1\nT: a;b, c\nObs: ruim; ok\n"), 0o644)
-	if out, _ := call(t, cs2, "query", map[string]any{"fields": []any{"T", "Obs"}}); out != "A[1]{T|Obs}\na\\;b;c|ruim; ok\n" {
+	if out, isErr := call(t, cs2, "upsert", map[string]any{"record": map[string]any{"Id": "1", "T": []any{"a;b, c"}, "Obs": "ruim; ok"}}); isErr {
+		t.Fatal(out)
+	}
+	// ';' escaped only in list columns
+	if out, _ := call(t, cs2, "query", map[string]any{"fields": []any{"T", "Obs"}}); out != "A[1]{T|Obs}\na\\;b, c|ruim; ok\n" {
 		t.Fatalf("recview escaping: %q", out)
 	}
 }
 
 func TestSeveralFiles(t *testing.T) {
 	dir := t.TempDir()
-	a, b := filepath.Join(dir, "a.rec"), filepath.Join(dir, "b.rec")
-	_ = os.WriteFile(a, []byte("X: 1\n"), 0o644)
-	_ = os.WriteFile(b, []byte("X: 1\n\nX: 2\n"), 0o644)
+	a, b := filepath.Join(dir, "a.arec"), filepath.Join(dir, "b.arec")
+	_ = os.WriteFile(a, []byte("%agentrec 1\n\nX: 1\n"), 0o644)
+	_ = os.WriteFile(b, []byte("%agentrec 1\n\nX: 1\n\nX: 2\n"), 0o644)
 	cs := connect(t, a, b)
 	if out, isErr := call(t, cs, "count", nil); !isErr || !strings.Contains(out, "pass file") {
 		t.Fatal(out)
 	}
-	if out, _ := call(t, cs, "count", map[string]any{"file": "b.rec"}); out != "2" {
+	if out, _ := call(t, cs, "count", map[string]any{"file": "b.arec"}); out != "2" {
 		t.Fatal(out)
 	}
 }
 
 func TestFileMatching(t *testing.T) {
-	s := &server{files: []string{"/x/a.rec", "/y/a.rec", "/z/b.rec"}}
-	if f, err := s.file("b.rec"); err != nil || f != "/z/b.rec" {
+	s := &server{files: []string{"/x/a.arec", "/y/a.arec", "/z/b.arec"}}
+	if f, err := s.file("b.arec"); err != nil || f != "/z/b.arec" {
 		t.Fatal(f, err)
 	}
-	if _, err := s.file("a.rec"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+	if _, err := s.file("a.arec"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatal(err)
 	}
-	if f, _ := s.file("/y/a.rec"); f != "/y/a.rec" {
+	if f, _ := s.file("/y/a.arec"); f != "/y/a.arec" {
 		t.Fatal(f)
 	}
-	if _, err := s.file("/elsewhere/b.rec"); err == nil {
+	if _, err := s.file("/elsewhere/b.arec"); err == nil {
 		t.Fatal("a different path with the same basename must not match")
 	}
 }

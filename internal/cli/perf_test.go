@@ -16,13 +16,13 @@ func TestPerformance10k(t *testing.T) {
 		t.Skip("short mode")
 	}
 	var sb strings.Builder
-	sb.WriteString("%rec: Fact\n%key: Id\n%type: Confidence enum high medium low\n%type: Score int\n")
+	sb.WriteString("%agentrec 1\n%type Fact\n%key Id\n\n%field Id line\n%field Text line\n%field Confidence enum\n  values:\n    high\n    medium\n    low\n%field Score int\n%field Tags list line\n%field Created date\n")
 	levels := []string{"high", "medium", "low"}
 	for i := range 10000 {
-		fmt.Fprintf(&sb, "\nId: f%d\nText: Fact number %d about service %d and its configuration\nConfidence: %s\nScore: %d\nTags: t%d\nCreated: 2026-%02d-%02d\n",
+		fmt.Fprintf(&sb, "\nId: f%d\nText: Fact number %d about service %d and its configuration\nConfidence: %s\nScore: %d\nTags:\n  - t%d\nCreated: 2026-%02d-%02d\n",
 			i, i, i%37, levels[i%3], i%100, i%11, i%12+1, i%28+1)
 	}
-	f := filepath.Join(t.TempDir(), "big.rec")
+	f := filepath.Join(t.TempDir(), "big.arec")
 	_ = os.WriteFile(f, []byte(sb.String()), 0o644)
 	env := []string{"AGENTREC_ACTOR=perf"}
 	measure := func(args ...string) time.Duration {
