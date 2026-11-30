@@ -79,6 +79,10 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"insert", f, "--json", `{"Id":"t2","Title":"Code\nit","Status":"doing","Tags":["code"]}`}, 0, "inserted t2"},
 		{[]string{"insert", f, "-t", "Task", "-s", "Id=t9"}, 1, "-t/--type no longer exists: each .arec file holds a single record type"}, // RN-40, CA-2
 		{[]string{"count", f, "-w", "Tags has spec"}, 0, "1"},
+		{[]string{"count", f, "-w", "Tags has spe"}, 0, "0"},
+		{[]string{"count", f, "-w", "Tags ~ SPE"}, 0, "1"}, // #21: substring of an item
+		{[]string{"count", f, "-w", "Title has write SPEC"}, 0, "1"},
+		{[]string{"count", f, "-w", "Title has Write"}, 0, "0"},
 		{[]string{"update", f, "-w", "Id = t1", "--set", "Status=done", "--append", "Tags=review"}, 0, "1 record updated"},
 		{[]string{"query", f, "-w", "Status = done", "-f", "Id,Tags"}, 0, "Task[1]{Id|Tags}\nt1|docs;spec;review\n"},
 		{[]string{"count", f, "-w", "Status in done, doing"}, 0, "2"},
@@ -89,7 +93,7 @@ func TestEndToEnd(t *testing.T) {
 		{[]string{"query", f, "-w", "Id <= t1", "-f", "Id"}, 0, "Task[1]{Id}\nt1\n"},
 		{[]string{"count", f, "-w", "Status in"}, 1, "operator in needs a value"},
 		{[]string{"query", "--help"}, 0, "'Status nin done'"},
-		{[]string{"count", f, "-w", "Status like x"}, 1, "use =, !=, in, nin, ~ (contains), has, word, >, >="},
+		{[]string{"count", f, "-w", "Status like x"}, 1, "use =, !=, in, nin, ~ (contains), has (whole item), word, >, >="},
 		{[]string{"count", f, "-w", "Status in ,"}, 1, "needs at least one value"},
 		{[]string{"count", f, "-w", "@created_by = agent:e2e"}, 0, "2"}, // RN-32
 		{[]string{"query", f, "--format", "json", "-w", "Id = t2", "-f", "Title"}, 0, `"Title": "Code\nit"`},

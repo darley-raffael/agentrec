@@ -36,13 +36,15 @@ de um registro existente é recusado ("nothing to change").
 
 ## Condições
 
-As condições combinam com E.
+As condições combinam com E. Em listas, cada operador é aplicado a cada item, e a condição casa
+se algum item casar (exceto `ne` e `nin`, que exigem que nenhum case).
 
 | Operador (MCP) | CLI | Significado |
 |---|---|---|
 | `eq` / `ne` | `=` / `!=` | Igual / diferente, comparando pelo tipo declarado (número como número, data como data, `enum` em NFC). Em listas: contém / não contém o item. |
 | `in` / `nin` | `in` / `nin` | Igual a algum / a nenhum dos valores, com a mesma comparação do `eq`. No MCP, o valor é um array; na CLI, valores separados por vírgula (`\,` para uma vírgula literal). Em listas: contém algum / nenhum dos itens. Registro sem o campo casa com `nin`. |
-| `contains` | `~` ou `has` | Em texto: substring, sem diferenciar maiúsculas. Em listas: o item inteiro. |
+| `contains` | `~` ou `contains` | Trecho, sem diferenciar maiúsculas. Em listas: algum item contém o trecho (`Tags ~ fís` casa com `física`). |
+| `has` | `has` | Valor inteiro, sem diferenciar maiúsculas. Em listas: algum item é igual ao valor (`Tags has física`). Em texto, compara o texto todo. |
 | `word` | `word` | Palavra inteira (`CI` não casa com "exigência"). |
 | `gt` / `lt` | `>` / `<` | Maior / menor, pelo tipo. |
 | `gte` / `lte` | `>=` / `<=` | Maior ou igual / menor ou igual, pelo tipo. |

@@ -6,6 +6,15 @@ Todas as mudanças relevantes do agentrec. O formato segue
 
 ## [Não lançado]
 
+### Mudado
+
+- `~` (`contains`) e `has` deixaram de ser o mesmo operador (#21). `~` procura um trecho também
+  nos itens de uma lista (`Tags ~ fís` casa com `física`; antes exigia o item inteiro), e `has`
+  compara o valor inteiro também em texto (`Titulo has céu` não casa mais com "Por que o céu é
+  azul"). Ambos sem diferenciar maiúsculas. Quem usava `Tags ~ x` esperando o item inteiro deve
+  trocar por `has`, e quem usava `has` para procurar trecho em texto, por `~`. No MCP, o operador
+  `has` passa a existir ao lado de `contains`.
+
 ## [0.5.0] - 2026-11-29
 
 ### Adicionado

@@ -16,19 +16,19 @@ import (
 )
 
 // Ops lists the supported condition operators.
-var Ops = []string{"eq", "ne", "in", "nin", "contains", "word", "missing", "present", "gt", "gte", "lt", "lte"}
+var Ops = []string{"eq", "ne", "in", "nin", "contains", "has", "word", "missing", "present", "gt", "gte", "lt", "lte"}
 
 // Cond is one filter condition. Conditions are combined with AND.
 type Cond struct {
 	Field string `json:"field"`
-	Op    string `json:"op" jsonschema:"on lists eq/ne mean has/has not; in/nin take an array (equals any / none); contains = substring; word = whole word"`
+	Op    string `json:"op" jsonschema:"on lists each operator tests every item and eq/ne mean has/has not; in/nin take an array (equals any / none); contains = substring, ignoring case; has = whole value or item, ignoring case; word = whole word"`
 	Value any    `json:"value,omitempty"`
 }
 
 // cliOps maps the CLI spelling of operators.
 var cliOps = map[string]string{
 	"=": "eq", "==": "eq", "eq": "eq", "!=": "ne", "ne": "ne",
-	"~": "contains", "contains": "contains", "has": "contains",
+	"~": "contains", "contains": "contains", "has": "has",
 	"word": "word", ">": "gt", "gt": "gt", "<": "lt", "lt": "lt",
 	">=": "gte", "gte": "gte", "<=": "lte", "lte": "lte", "in": "in", "nin": "nin",
 	"missing": "missing", "present": "present",
@@ -47,7 +47,7 @@ func ParseCLI(s string) (Cond, error) {
 	opTok, value, _ := strings.Cut(rest, " ")
 	op, ok := cliOps[opTok]
 	if !ok {
-		return Cond{}, fmt.Errorf("condition %q: unknown operator %q; use =, !=, in, nin, ~ (contains), has, word, >, >=, <, <=, missing, present", s, opTok)
+		return Cond{}, fmt.Errorf("condition %q: unknown operator %q; use =, !=, in, nin, ~ (contains), has (whole item), word, >, >=, <, <=, missing, present", s, opTok)
 	}
 	value = strings.TrimSpace(value)
 	list := op == "in" || op == "nin" // quotes are removed per item by splitList
@@ -351,11 +351,13 @@ func (c compiled) match(r *arec.Block) bool {
 				return true
 			}
 		case "contains":
-			// RN-12: substring in text; item membership in a repeated field
-			if c.list && strings.EqualFold(v, c.value) {
+			// substring, ignoring case; on a list, of any item (#21)
+			if strings.Contains(strings.ToLower(v), strings.ToLower(c.value)) {
 				return true
 			}
-			if !c.list && strings.Contains(strings.ToLower(v), strings.ToLower(c.value)) {
+		case "has":
+			// whole value, ignoring case; on a list, any item (#21)
+			if strings.EqualFold(v, c.value) {
 				return true
 			}
 		case "word":

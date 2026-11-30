@@ -102,9 +102,14 @@ func TestOperators(t *testing.T) {
 		{Cond{"Env", "eq", "interac\u0327a\u0303o"}, "s3"}, // NFD input (RN-16)
 		{Cond{"Tags", "eq", "infra"}, "s1,s3"},             // list membership
 		{Cond{"Tags", "ne", "infra"}, "s2"},
-		{Cond{"Tags", "contains", "dat"}, ""}, // list: item, not substring
+		{Cond{"Tags", "contains", "dat"}, "s1"}, // list: substring of an item (#21)
 		{Cond{"Tags", "contains", "DATA"}, "s1"},
+		{Cond{"Tags", "contains", "nfr"}, "s1,s3"},
 		{Cond{"Text", "contains", "REDIS"}, "s1"},
+		{Cond{"Tags", "has", "dat"}, ""}, // has: whole item, not substring
+		{Cond{"Tags", "has", "DATA"}, "s1"},
+		{Cond{"Env", "has", "PROD"}, "s2"}, // text: whole value
+		{Cond{"Env", "has", "pro"}, ""},
 		{Cond{"Text", "word", "CI"}, "s1"}, // not inside "exigência"
 		{Cond{"Tags", "missing", nil}, "s2"},
 		{Cond{"Due", "present", nil}, "s1,s3"},
@@ -178,7 +183,7 @@ func TestParseCLI(t *testing.T) {
 	cases := map[string]Cond{
 		"Status = pending":          {"Status", "eq", "pending"},
 		"Port > 1000":               {"Port", "gt", "1000"},
-		"Tags has infra":            {"Tags", "contains", "infra"},
+		"Tags has infra":            {"Tags", "has", "infra"},
 		"Text ~ 'redis cache'":      {"Text", "contains", "redis cache"},
 		"Text word CI":              {"Text", "word", "CI"},
 		"Due missing":               {"Due", "missing", nil},

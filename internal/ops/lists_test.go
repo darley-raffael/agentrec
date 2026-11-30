@@ -20,7 +20,7 @@ func TestListRead(t *testing.T) { // RN-21, CA-8
 		}
 		return out
 	}
-	if got := q(Request{Where: []query.Cond{w("Tags", "contains", "b")}, Fields: []string{"Id"}}); got != "N[1]{Id}\n1\n" {
+	if got := q(Request{Where: []query.Cond{w("Tags", "has", "b")}, Fields: []string{"Id"}}); got != "N[1]{Id}\n1\n" {
 		t.Fatalf("has b: %q", got)
 	}
 	if got := q(Request{Where: []query.Cond{w("Tags", "in", []any{"a", "c"})}, Fields: []string{"Id"}}); got != "N[2]{Id}\n1\n2\n" {

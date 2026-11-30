@@ -41,7 +41,8 @@ const condHelp = `Conditions (-w, repeatable, combined with AND):
   'Status in pending,doing'  'Status nin done'  (in/nin: comma-separated; \, = literal comma)
   'Tags has infra'    'Text ~ redis'    'Text word CI'  'Due missing'  'Due present'
   '@created >= 2026-11-01'  '@updated_by = agent:x'  (provenance)
-On list fields '=', 'in' and 'has' match a whole item; '~' on text matches a substring.
+'~' matches a substring and 'has' the whole value, both ignoring case; on list fields
+every operator tests each item ('Tags ~ fís' finds física, 'Tags has física' only física).
 Decimal fields accept a comma in single-value conditions ('Views > 72,5'); in/nin always
 split on commas, so write 72.5 there.`
 
